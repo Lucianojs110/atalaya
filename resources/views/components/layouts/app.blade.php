@@ -26,29 +26,15 @@
         <flux:sidebar.toggle class="lg:hidden" icon="x-mark" />
 
         {{-- Marca --}}
-        <a href="{{ route('dashboard') }}" class="mb-6 flex items-center gap-3">
+        <a href="{{ route('dashboard') }}" class="mb-6 flex w-full items-center justify-center px-2 py-3">
 
-            <div class="flex size-10 items-center
-                        justify-center rounded-xl bg-[#06213B]">
+            {{-- Logo modo claro --}}
+            <img src="{{ asset('images/logo.png') }}" alt="Atalaya - Seguridad en la nube"
+                class="h-auto w-full max-w-[210px] object-contain dark:hidden">
 
-                <flux:icon.shield-check class="size-6 text-white" />
-
-            </div>
-
-            <div>
-
-                <div class="text-xl font-bold
-                            text-[#06213B] dark:text-white">
-                    Atalaya
-                </div>
-
-                <div
-                    class="text-[9px] font-semibold
-                            uppercase tracking-widest text-blue-500">
-                    Seguridad en la nube
-                </div>
-
-            </div>
+            {{-- Logo modo oscuro --}}
+            <img src="{{ asset('images/logo-dark.png') }}" alt="Atalaya - Seguridad en la nube"
+                class="hidden h-auto w-full max-w-[210px] object-contain dark:block">
 
         </a>
 
