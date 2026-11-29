@@ -83,6 +83,8 @@ class Index extends Component
 
         $this->resetForm();
 
+        $this->owner_id = auth()->id();
+
         $this->showModal = true;
     }
 
