@@ -37,7 +37,7 @@ class MediaMTXController extends Controller
 
         abort_unless(
             preg_match(
-                '~^(?:|whep(?:/[a-zA-Z0-9_-]+)?)$~D',
+                '~^(?:|reader\.js|whep(?:/[a-zA-Z0-9_-]+)?)$~D',
                 $resource
             ),
             404
