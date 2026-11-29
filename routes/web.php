@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use App\Livewire\Sites\Index as SitesIndex;
 use App\Livewire\Sites\Show as SitesShow;
 use App\Livewire\Cameras\Index as CamerasIndex;
+use App\Http\Controllers\Streaming\MediaMTXController;
 
 Route::get('/', function () {
     return redirect()->route('login');
@@ -23,4 +24,13 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/cameras', CamerasIndex::class)
         ->name('cameras.index');
+
+    Route::match(
+        ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+        '/webrtc/{path}/{resource?}',
+        [MediaMTXController::class, 'webrtc']
+    )
+        ->where('path', '[a-zA-Z0-9_-]+')
+        ->where('resource', '.*')
+        ->name('streaming.webrtc');
 });

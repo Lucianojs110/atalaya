@@ -65,4 +65,9 @@ return [
         'delete_after' => '168h',
     ],
 
+    'webrtc_internal_url' => env(
+        'MEDIAMTX_WEBRTC_INTERNAL_URL',
+        'http://127.0.0.1:8889'
+    ),
+
 ];

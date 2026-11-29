@@ -11,9 +11,16 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+
+        // Proxies de confianza
         $middleware->trustProxies(at: [
             '127.0.0.1',
             '::1',
+        ]);
+
+        // Peticiones WebRTC de MediaMTX
+        $middleware->validateCsrfTokens(except: [
+            'webrtc/*',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
