@@ -70,8 +70,33 @@ class MediaMTXController extends Controller
                 'body' => $request->getContent(),
             ]);
 
+        $body = $upstream->body();
+
+        if (
+            $resource === ''
+            && $upstream->successful()
+            && str_contains(
+                $upstream->header('Content-Type') ?? '',
+                'text/html'
+            )
+        ) {
+            $baseUrl = '/webrtc/' . rawurlencode($path) . '/';
+
+            $body = str_replace(
+                'src="./reader.js"',
+                'src="' . $baseUrl . 'reader.js"',
+                $body
+            );
+
+            $body = str_replace(
+                'new URL("whep", window.location.href)',
+                'new URL("' . $baseUrl . 'whep", window.location.origin)',
+                $body
+            );
+        }
+
         $response = response(
-            $upstream->body(),
+            $body,
             $upstream->status()
         );
 
