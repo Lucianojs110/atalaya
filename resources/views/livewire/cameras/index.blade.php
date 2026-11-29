@@ -246,7 +246,8 @@
 
                     @endphp
 
-                    <div wire:key="monitor-slot-{{ $slot }}-{{ $cameraId ?? 'empty' }}-{{ $quality }}"
+                    <div data-camera-player
+                        wire:key="monitor-slot-{{ $slot }}-{{ $cameraId ?? 'empty' }}-{{ $quality }}"
                         class="relative min-w-0 overflow-hidden bg-black">
 
                         @if ($camera)
@@ -291,22 +292,18 @@
                             </div>
 
                             {{-- Video --}}
-                            <div class="aspect-video bg-black" wire:ignore>
+                            <div class="relative aspect-video w-full min-w-0 overflow-hidden bg-black"
+                                wire:key="player-{{ $slot }}-{{ $stream?->id ?? 'empty' }}">
 
                                 @if ($stream?->is_active && $stream?->mediamtx_path)
-                                    <iframe
-                                        src="{{ rtrim(config('mediamtx.webrtc_url'), '/') }}/{{ $stream->mediamtx_path }}/"
-                                        class="block h-full w-full border-0" allow="autoplay; fullscreen"
-                                        allowfullscreen>
+                                    <iframe wire:ignore
+                                        src="{{ rtrim(config('mediamtx.webrtc_url'), '/') }}/{{ rawurlencode($stream->mediamtx_path) }}{{ app()->environment('production') ? '' : '/' }}"
+                                        class="absolute inset-0 block h-full w-full border-0"
+                                        allow="autoplay; fullscreen" allowfullscreen>
                                     </iframe>
                                 @else
-                                    <div
-                                        class="flex h-full items-center
-                                                justify-center text-xs
-                                                text-zinc-500">
-
+                                    <div class="flex h-full items-center justify-center text-xs text-zinc-500">
                                         Stream no disponible
-
                                     </div>
                                 @endif
 
