@@ -180,6 +180,19 @@ class Device extends Model
     ): Builder {
         return $query->where('brand', $brand);
     }
+    public function scopeAccessibleBy(
+        Builder $query,
+        User $user
+    ): Builder {
+        return $query->whereHas('site', function (Builder $query) use ($user) {
+
+            $query->accessibleBy($user);
+
+            if (! $user->hasRole('super_admin')) {
+                $query->active();
+            }
+        });
+    }
 
     /*
     |--------------------------------------------------------------------------

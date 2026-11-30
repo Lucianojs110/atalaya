@@ -56,8 +56,11 @@
 
                 </flux:navlist.item>
 
-                <flux:navlist.item icon="server" href="#">
+                <flux:navlist.item icon="server" :href="route('devices.index')"
+                    :current="request()->routeIs('devices.*')" wire:navigate>
+
                     Dispositivos
+
                 </flux:navlist.item>
 
                 <flux:navlist.item icon="building-office" :href="route('sites.index')"

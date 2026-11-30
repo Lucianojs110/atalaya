@@ -1,4 +1,4 @@
-<div class="space-y-6">
+<div class="space-y-3 sm:space-y-6">
 
     {{-- Volver --}}
     <flux:button variant="ghost" size="sm" icon="arrow-left" :href="route('sites.index')">
@@ -8,35 +8,34 @@
     </flux:button>
 
     {{-- Cabecera --}}
-    <div class="flex flex-col gap-4 sm:flex-row
-                sm:items-center sm:justify-between">
+    <div class="flex items-center justify-between gap-3">
 
-        <div class="flex items-center gap-4">
+        <div class="flex min-w-0 items-center gap-3 sm:gap-4">
 
             <div
-                class="flex size-14 items-center
-                        justify-center rounded-xl bg-blue-50
-                        text-blue-600 dark:bg-blue-950
-                        dark:text-blue-400">
+                class="flex size-10 shrink-0 items-center
+                       justify-center rounded-xl bg-blue-50
+                       text-blue-600 sm:size-14
+                       dark:bg-blue-950 dark:text-blue-400">
 
-                <flux:icon.building-office class="size-7" />
+                <flux:icon.building-office class="size-5 sm:size-7" />
 
             </div>
 
-            <div>
+            <div class="min-w-0">
 
-                <div class="flex flex-wrap items-center gap-3">
+                <div class="flex flex-wrap items-center gap-2">
 
                     <flux:heading size="xl">
                         {{ $site->name }}
                     </flux:heading>
 
                     @if ($site->is_active)
-                        <flux:badge color="green">
+                        <flux:badge color="green" size="sm">
                             Activa
                         </flux:badge>
                     @else
-                        <flux:badge color="zinc">
+                        <flux:badge color="zinc" size="sm">
                             Inactiva
                         </flux:badge>
                     @endif
@@ -60,26 +59,42 @@
     </div>
 
     {{-- Estadísticas --}}
-    <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+    <div class="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
 
-        @foreach ([['Dispositivos', $site->devices_count, 'server'], ['Cámaras', $site->cameras_count, 'video-camera'], ['Gateways', $site->gateways_count, 'globe-alt'], ['Usuarios asignados', $site->users_count, 'users']] as [$label, $count, $icon])
+        @foreach ([['Dispositivos', $site->devices_count, 'server'], ['Cámaras', $site->cameras_count, 'video-camera'], ['Gateways', $site->gateways_count, 'globe-alt'], ['Usuarios', $site->users_count, 'users']] as [$label, $count, $icon])
             <div
-                class="rounded-xl border border-zinc-200
-                        bg-white p-5
-                        dark:border-zinc-700 dark:bg-zinc-900">
+                class="rounded-lg border border-zinc-200
+                       bg-white p-2.5
+                       sm:rounded-xl sm:p-5
+                       dark:border-zinc-700 dark:bg-zinc-900">
 
-                <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center justify-between
+                           gap-2 sm:block">
 
-                    <flux:text>
-                        {{ $label }}
-                    </flux:text>
+                    <div class="flex min-w-0 items-center
+                                gap-2 sm:justify-between">
 
-                    <flux:icon :name="$icon" class="size-5 shrink-0 text-blue-500" />
+                        <flux:icon :name="$icon"
+                            class="size-4 shrink-0 text-blue-500
+                                   sm:order-last sm:size-5" />
 
-                </div>
+                        <span
+                            class="truncate text-xs text-zinc-500
+                                   sm:text-sm dark:text-zinc-400">
 
-                <div class="mt-3 text-3xl font-semibold">
-                    {{ $count }}
+                            {{ $label }}
+
+                        </span>
+
+                    </div>
+
+                    <div class="text-lg font-semibold leading-none
+                               sm:mt-3 sm:text-3xl">
+
+                        {{ $count }}
+
+                    </div>
+
                 </div>
 
             </div>
@@ -87,80 +102,150 @@
 
     </div>
 
-    {{-- Información general --}}
-    <div
-        class="rounded-xl border border-zinc-200
-                bg-white p-5
-                dark:border-zinc-700 dark:bg-zinc-900">
+    {{-- Información general desplegable --}}
+    <div x-data="{ expanded: false }"
+        class="overflow-hidden rounded-xl
+               border border-zinc-200 bg-white
+               dark:border-zinc-700 dark:bg-zinc-900">
 
-        <flux:heading size="lg">
-            Información general
-        </flux:heading>
+        {{-- Encabezado desplegable --}}
+        <button type="button" @click="expanded = !expanded" :aria-expanded="expanded"
+            class="flex w-full items-center justify-between
+                   gap-3 px-3 py-3 text-left
+                   transition-colors hover:bg-zinc-50
+                   sm:px-5 sm:py-4
+                   dark:hover:bg-zinc-800/50">
 
-        <flux:separator class="my-4" />
+            <div class="flex items-center gap-2.5">
 
-        <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <flux:icon.information-circle class="size-5 shrink-0 text-zinc-500" />
 
-            <div>
-                <flux:text>Propietario</flux:text>
+                <flux:heading>
+                    Información general
+                </flux:heading>
 
-                <div class="mt-1 font-medium">
-                    {{ $site->owner?->name ?? 'Sin propietario' }}
-                </div>
-
-                <flux:text>
-                    {{ $site->owner?->email }}
-                </flux:text>
             </div>
 
-            <div>
-                <flux:text>Dirección</flux:text>
+            <flux:icon.chevron-down
+                class="size-4 shrink-0 text-zinc-500
+                       transition-transform duration-200"
+                x-bind:class="{ 'rotate-180': expanded }" />
 
-                <div class="mt-1 font-medium">
-                    {{ $site->address ?: 'Sin dirección' }}
-                </div>
-            </div>
+        </button>
 
-            <div>
-                <flux:text>Ciudad</flux:text>
+        {{-- Contenido --}}
+        <div x-show="expanded" x-collapse x-cloak>
 
-                <div class="mt-1 font-medium">
-                    {{ $site->city ?: 'Sin especificar' }}
-                </div>
-            </div>
+            <div
+                class="border-t border-zinc-200
+                       px-3 py-4 sm:p-5
+                       dark:border-zinc-700">
 
-            <div>
-                <flux:text>Provincia</flux:text>
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
-                <div class="mt-1 font-medium">
-                    {{ $site->province ?: 'Sin especificar' }}
-                </div>
-            </div>
+                    {{-- Propietario --}}
+                    <div>
 
-            <div>
-                <flux:text>País</flux:text>
+                        <flux:text>
+                            Propietario
+                        </flux:text>
 
-                {{ match ($site->country) {
-                    'AR' => 'Argentina',
-                    'UY' => 'Uruguay',
-                    default => $site->country,
-                } }}
-            </div>
+                        <div class="mt-1 text-sm font-medium">
+                            {{ $site->owner?->name ?? 'Sin propietario' }}
+                        </div>
 
-            <div>
-                <flux:text>Zona horaria</flux:text>
+                        @if ($site->owner?->email)
+                            <flux:text class="break-all">
+                                {{ $site->owner->email }}
+                            </flux:text>
+                        @endif
 
-                <div class="mt-1 font-medium">
-                    {{ $site->timezone }}
-                </div>
-            </div>
+                    </div>
 
-            <div class="sm:col-span-2">
+                    {{-- Dirección --}}
+                    <div>
 
-                <flux:text>Descripción</flux:text>
+                        <flux:text>
+                            Dirección
+                        </flux:text>
 
-                <div class="mt-1 whitespace-pre-line">
-                    {{ $site->description ?: 'Sin descripción' }}
+                        <div class="mt-1 text-sm font-medium">
+                            {{ $site->address ?: 'Sin dirección' }}
+                        </div>
+
+                    </div>
+
+                    {{-- Ciudad --}}
+                    <div>
+
+                        <flux:text>
+                            Ciudad
+                        </flux:text>
+
+                        <div class="mt-1 text-sm font-medium">
+                            {{ $site->city ?: 'Sin especificar' }}
+                        </div>
+
+                    </div>
+
+                    {{-- Provincia --}}
+                    <div>
+
+                        <flux:text>
+                            Provincia
+                        </flux:text>
+
+                        <div class="mt-1 text-sm font-medium">
+                            {{ $site->province ?: 'Sin especificar' }}
+                        </div>
+
+                    </div>
+
+                    {{-- País --}}
+                    <div>
+
+                        <flux:text>
+                            País
+                        </flux:text>
+
+                        <div class="mt-1 text-sm font-medium">
+
+                            {{ match ($site->country) {
+                                'AR' => 'Argentina',
+                                'UY' => 'Uruguay',
+                                default => $site->country ?: 'Sin especificar',
+                            } }}
+
+                        </div>
+
+                    </div>
+
+                    {{-- Zona horaria --}}
+                    <div>
+
+                        <flux:text>
+                            Zona horaria
+                        </flux:text>
+
+                        <div class="mt-1 text-sm font-medium">
+                            {{ $site->timezone ?: 'Sin especificar' }}
+                        </div>
+
+                    </div>
+
+                    {{-- Descripción --}}
+                    <div class="sm:col-span-2">
+
+                        <flux:text>
+                            Descripción
+                        </flux:text>
+
+                        <div class="mt-1 whitespace-pre-line text-sm">
+                            {{ $site->description ?: 'Sin descripción' }}
+                        </div>
+
+                    </div>
+
                 </div>
 
             </div>
@@ -171,4 +256,5 @@
 
     {{-- Dispositivos --}}
     <livewire:sites.devices :site="$site" :key="'site-devices-' . $site->id" @devices-updated="$refresh" />
+
 </div>

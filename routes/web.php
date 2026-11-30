@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use App\Livewire\Sites\Index as SitesIndex;
 use App\Livewire\Sites\Show as SitesShow;
 use App\Livewire\Cameras\Index as CamerasIndex;
+use App\Livewire\Devices\Index as DevicesIndex;
 use App\Http\Controllers\Streaming\MediaMTXController;
 
 Route::get('/', function () {
@@ -21,6 +22,9 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/sites/{site}', SitesShow::class)
         ->name('sites.show');
+
+    Route::get('/devices', DevicesIndex::class)
+        ->name('devices.index');
 
     Route::get('/cameras', CamerasIndex::class)
         ->name('cameras.index');
