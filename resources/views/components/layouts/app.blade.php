@@ -84,21 +84,22 @@
             @role('super_admin')
                 <flux:navlist.group heading="Administración">
 
-                    <flux:navlist.item icon="users" href="#">
-                        Usuarios
-                    </flux:navlist.item>
+                    @if (auth()->user()->isSuperAdmin())
+                        <flux:navlist.item icon="users" :href="route('users.index')"
+                            :current="request()->routeIs('users.*')" wire:navigate>
 
-                    <flux:navlist.item icon="wrench-screwdriver" href="#">
-                        Instaladores
-                    </flux:navlist.item>
+                            Usuarios
 
-                    <flux:navlist.item icon="building-office-2" href="#">
-                        Clientes
-                    </flux:navlist.item>
+                        </flux:navlist.item>
+                    @endif
 
-                    <flux:navlist.item icon="cog-6-tooth" href="#">
-                        Configuración
-                    </flux:navlist.item>
+
+                    @if (auth()->user()->isSuperAdmin())
+                        <flux:navlist.item icon="cog-6-tooth" :href="route('settings.index')"
+                            :current="request()->routeIs('settings.*')" wire:navigate>
+                            Configuración
+                        </flux:navlist.item>
+                    @endif
 
                 </flux:navlist.group>
             @endrole

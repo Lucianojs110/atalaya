@@ -11,23 +11,46 @@ class DevicePolicy
     public function viewAny(User $user, Site $site): bool
     {
         return $user->isSuperAdmin()
-            || $user->canAccessSite($site);
+            || (
+                $user->can('devices.view')
+                && $user->canAccessSite($site)
+            );
     }
 
     public function view(User $user, Device $device): bool
     {
         return $user->isSuperAdmin()
-            || $user->canAccessSite($device->site);
+            || (
+                $user->can('devices.view')
+                && $user->canAccessSite($device->site)
+            );
     }
 
     public function create(User $user, Site $site): bool
     {
-        return $user->isSuperAdmin();
+        return $user->isSuperAdmin()
+            || (
+                $user->can('devices.create')
+                && $user->canAccessSite($site)
+            );
     }
 
     public function update(User $user, Device $device): bool
     {
-        return $user->isSuperAdmin();
+        return $user->isSuperAdmin()
+            || (
+                $user->can('devices.update')
+                && $user->canAccessSite($device->site)
+            );
+    }
+
+    public function check(User $user, Device $device): bool
+    {
+        return $user->isSuperAdmin()
+            || (
+                $user->can('devices.check')
+                && $user->canAccessSite($device->site)
+            );
     }
 
     public function delete(User $user, Device $device): bool
