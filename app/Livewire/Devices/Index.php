@@ -2,10 +2,17 @@
 
 namespace App\Livewire\Devices;
 
+use App\Jobs\P2p\ConnectP2pDeviceJob;
+use App\Jobs\P2p\DisconnectP2pDeviceJob;
+use App\Jobs\P2p\RestartP2pDeviceJob;
+use App\Jobs\P2p\CheckP2pDeviceJob;
 use App\Models\Device;
 use App\Models\Site;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -13,12 +20,14 @@ use Livewire\WithPagination;
 class Index extends Component
 {
     use WithPagination;
+    use AuthorizesRequests;
 
     public string $search = '';
     public string $filterSite = '';
     public string $filterType = '';
     public string $filterBrand = '';
     public string $filterStatus = '';
+    public string $filterConnection = '';
 
     /*
     |--------------------------------------------------------------------------
@@ -77,6 +86,11 @@ class Index extends Component
         $this->resetPage();
     }
 
+    public function updatedFilterConnection(): void
+    {
+        $this->resetPage();
+    }
+
     public function clearFilters(): void
     {
         $this->reset([
@@ -85,6 +99,7 @@ class Index extends Component
             'filterType',
             'filterBrand',
             'filterStatus',
+            'filterConnection',
         ]);
 
         $this->resetPage();
@@ -124,7 +139,231 @@ class Index extends Component
             'inactive' => (clone $query)
                 ->where('is_active', false)
                 ->count(),
+
+            'p2p_total' => (clone $query)
+                ->p2p()
+                ->count(),
+
+            'p2p_connected' => (clone $query)
+                ->active()
+                ->p2p()
+                ->where(
+                    'p2p_status',
+                    Device::P2P_CONNECTED
+                )
+                ->count(),
         ];
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Obtener dispositivo P2P
+    |--------------------------------------------------------------------------
+    */
+
+    protected function getP2pDevice(int $deviceId): Device
+    {
+        $device = $this->availableDevices()
+            ->findOrFail($deviceId);
+
+        $this->authorize('update', $device);
+
+        if (
+            ! $device->usesP2p()
+            || ! $device->supportsP2p()
+        ) {
+            throw ValidationException::withMessages([
+                'p2p' => 'El dispositivo no es compatible con P2P.',
+            ]);
+        }
+
+        return $device;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Validar disponibilidad P2P
+    |--------------------------------------------------------------------------
+    */
+
+    protected function canStartP2p(Device $device): bool
+    {
+        if (! config('p2p.enabled')) {
+
+            session()->flash(
+                'device-error',
+                'El servicio P2P está deshabilitado.'
+            );
+
+            return false;
+        }
+
+        if (! $device->is_active) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo está desactivado.'
+            );
+
+            return false;
+        }
+
+        if (! $device->isP2pConfigured()) {
+
+            session()->flash(
+                'device-error',
+                'La configuración P2P está incompleta.'
+            );
+
+            return false;
+        }
+
+        if ($device->isP2pConnecting()) {
+
+            session()->flash(
+                'device-error',
+                'Hay una conexión P2P en proceso.'
+            );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Conectar P2P
+    |--------------------------------------------------------------------------
+    */
+
+    public function connectP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if (! $this->canStartP2p($device)) {
+            return;
+        }
+
+        ConnectP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de conexión P2P enviada.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Desconectar P2P
+    |--------------------------------------------------------------------------
+    */
+
+    public function disconnectP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        DisconnectP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de desconexión P2P enviada.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Reiniciar P2P
+    |--------------------------------------------------------------------------
+    */
+
+    public function restartP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if (! $this->canStartP2p($device)) {
+            return;
+        }
+
+        RestartP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de reinicio P2P enviada.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Comprobar P2P
+    |--------------------------------------------------------------------------
+    */
+
+    public function checkP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if (
+            ! config('p2p.enabled')
+            || ! $device->is_active
+            || ! $device->isP2pConnected()
+        ) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo no tiene una conexión P2P activa.'
+            );
+
+            return;
+        }
+
+        CheckP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Comprobación P2P solicitada.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Editar dispositivo
+    |--------------------------------------------------------------------------
+    */
+
+    public function edit(int $deviceId): void
+    {
+        $device = $this->availableDevices()
+            ->findOrFail($deviceId);
+
+        $this->authorize('update', $device);
+
+        if (filled($device->p2p_container_name)) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo tiene un túnel P2P asignado.'
+            );
+
+            return;
+        }
+
+        $this->dispatch(
+            'edit-device',
+            deviceId: $device->id
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Actualizar listado
+    |--------------------------------------------------------------------------
+    */
+
+    #[On('devices-updated')]
+    public function refreshP2pStatus(): void
+    {
+        // Livewire vuelve a ejecutar render().
     }
 
     /*
@@ -148,11 +387,19 @@ class Index extends Component
                 $query->where('name', 'like', "%{$search}%")
                     ->orWhere('brand', 'like', "%{$search}%")
                     ->orWhere('model', 'like', "%{$search}%")
+                    ->orWhere('serial_number', 'like', "%{$search}%")
                     ->orWhere('host', 'like', "%{$search}%")
                     ->orWhere('local_ip', 'like', "%{$search}%")
-                    ->orWhereHas('site', function (Builder $query) use ($search) {
-                        $query->where('name', 'like', "%{$search}%");
-                    });
+                    ->orWhereHas(
+                        'site',
+                        function (Builder $query) use ($search) {
+                            $query->where(
+                                'name',
+                                'like',
+                                "%{$search}%"
+                            );
+                        }
+                    );
             });
         }
 
@@ -168,9 +415,30 @@ class Index extends Component
             $query->where('brand', $this->filterBrand);
         }
 
+        if ($this->filterConnection !== '') {
+
+            $query->where(
+                'connection_type',
+                $this->filterConnection
+            );
+        }
+
         if ($this->filterStatus === 'inactive') {
 
             $query->where('is_active', false);
+        } elseif (in_array($this->filterStatus, [
+            'p2p_connected',
+            'p2p_disconnected',
+            'p2p_connecting',
+            'p2p_error',
+        ], true)) {
+
+            $query->active()
+                ->p2p()
+                ->where(
+                    'p2p_status',
+                    substr($this->filterStatus, 4)
+                );
         } elseif ($this->filterStatus !== '') {
 
             $query->active()

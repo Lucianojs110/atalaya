@@ -1,4 +1,4 @@
-<div class="space-y-3 sm:space-y-6">
+<div class="space-y-3 sm:space-y-6" @if ($devices->contains(fn($device) => $device->usesP2p())) wire:poll.5s.visible="refreshP2pStatus" @endif>
 
     {{-- Cabecera --}}
     <div class="flex flex-col gap-3 sm:flex-row
@@ -56,10 +56,39 @@
         </div>
     @endif
 
-    {{-- Estadísticas --}}
-    <div class="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">
+    {{-- Mensaje de error --}}
+    @if (session()->has('device-error'))
+        <div
+            class="flex items-center gap-2 rounded-lg
+                    border border-red-200 bg-red-50
+                    p-3 text-sm text-red-700
+                    dark:border-red-900 dark:bg-red-950
+                    dark:text-red-400">
 
-        @foreach ([['Dispositivos', $statistics['total'], 'server', 'text-blue-500'], ['En línea', $statistics['online'], 'check-circle', 'text-green-500'], ['Con problemas', $statistics['offline'], 'exclamation-circle', 'text-red-500'], ['Sin comprobar', $statistics['unknown'], 'question-mark-circle', 'text-zinc-400'], ['Inactivos', $statistics['inactive'], 'minus-circle', 'text-zinc-400']] as [$label, $count, $icon, $color])
+            <flux:icon.exclamation-circle class="size-5 shrink-0" />
+
+            {{ session('device-error') }}
+
+        </div>
+    @endif
+
+    @error('p2p')
+        <div
+            class="rounded-lg border border-red-200
+                    bg-red-50 p-3 text-sm text-red-700
+                    dark:border-red-900 dark:bg-red-950
+                    dark:text-red-400">
+
+            {{ $message }}
+
+        </div>
+    @enderror
+
+    {{-- Estadísticas --}}
+    <div class="grid grid-cols-2 gap-2
+                sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
+
+        @foreach ([['Dispositivos', $statistics['total'], 'server', 'text-blue-500'], ['En línea', $statistics['online'], 'check-circle', 'text-green-500'], ['Con problemas', $statistics['offline'], 'exclamation-circle', 'text-red-500'], ['Sin comprobar', $statistics['unknown'], 'question-mark-circle', 'text-zinc-400'], ['Inactivos', $statistics['inactive'], 'minus-circle', 'text-zinc-400'], ['P2P conectados', $statistics['p2p_connected'] . '/' . $statistics['p2p_total'], 'signal', 'text-blue-500']] as [$label, $count, $icon, $color])
             <div
                 class="rounded-lg border border-zinc-200
                         bg-white p-2.5 sm:rounded-xl sm:p-4
@@ -130,7 +159,7 @@
             {{-- Filtros desplegables --}}
             <div x-show="filtersOpen" x-collapse x-cloak>
 
-                <div class="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <div class="grid grid-cols-2 gap-2 lg:grid-cols-5">
 
                     {{-- Instalación --}}
                     <flux:select wire:model.live="filterSite">
@@ -193,6 +222,27 @@
 
                     </flux:select>
 
+                    {{-- Tipo de conexión --}}
+                    <flux:select wire:model.live="filterConnection">
+
+                        <flux:select.option value="">
+                            Todas las conexiones
+                        </flux:select.option>
+
+                        <flux:select.option value="direct">
+                            Directa
+                        </flux:select.option>
+
+                        <flux:select.option value="vpn">
+                            VPN
+                        </flux:select.option>
+
+                        <flux:select.option value="p2p">
+                            P2P Cloud
+                        </flux:select.option>
+
+                    </flux:select>
+
                     {{-- Estado --}}
                     <flux:select wire:model.live="filterStatus">
 
@@ -220,13 +270,29 @@
                             Inactivo
                         </flux:select.option>
 
+                        <flux:select.option value="p2p_connected">
+                            P2P conectado
+                        </flux:select.option>
+
+                        <flux:select.option value="p2p_disconnected">
+                            P2P desconectado
+                        </flux:select.option>
+
+                        <flux:select.option value="p2p_connecting">
+                            P2P conectando
+                        </flux:select.option>
+
+                        <flux:select.option value="p2p_error">
+                            Error P2P
+                        </flux:select.option>
+
                     </flux:select>
 
                 </div>
 
             </div>
 
-            @if ($search || $filterSite || $filterType || $filterBrand || $filterStatus)
+            @if ($search || $filterSite || $filterType || $filterBrand || $filterStatus || $filterConnection)
                 <div class="flex justify-end">
 
                     <flux:button variant="ghost" size="sm" icon="x-mark" wire:click="clearFilters">
@@ -358,16 +424,7 @@
                                 {{-- Conexión --}}
                                 <td class="px-3 py-3">
 
-                                    <div class="font-medium">
-                                        {{ $device->host }}
-                                    </div>
-
-                                    <div class="text-xs text-zinc-500">
-
-                                        {{ $device->connection_type_label }}
-                                        · RTSP {{ $device->rtsp_port }}
-
-                                    </div>
+                                    @include('livewire.devices.partials.connection', ['device' => $device])
 
                                 </td>
 
@@ -391,38 +448,21 @@
                                 {{-- Estado --}}
                                 <td class="px-3 py-3">
 
-                                    <flux:badge size="sm"
-                                        :color="!$device->is_active
-                                                                                    ? 'zinc'
-                                                                                    : match ($device->status) {
-                                                                                        'online' => 'green',
-                                                                                        'offline' => 'red',
-                                                                                        'error' => 'amber',
-                                                                                        default => 'zinc',
-                                                                                    }">
-
-                                        {{ $device->is_active ? $device->status_label : 'Inactivo' }}
-
-                                    </flux:badge>
+                                    @include('livewire.devices.partials.status', ['device' => $device])
 
                                 </td>
 
                                 {{-- Acciones --}}
                                 <td class="px-3 py-3 text-right">
 
-                                    <div class="flex items-center justify-end gap-1">
+                                    <div
+                                        class="flex flex-wrap items-center
+                                                justify-end gap-1">
 
-                                        {{-- Editar dispositivo --}}
-                                        @can('update', $device)
-                                            <flux:button variant="ghost" size="sm" icon="pencil-square"
-                                                wire:click="$dispatch('edit-device', { deviceId: {{ $device->id }} })">
+                                        @include('livewire.devices.partials.actions', [
+                                            'device' => $device,
+                                        ])
 
-                                                Editar
-
-                                            </flux:button>
-                                        @endcan
-
-                                        {{-- Ver instalación --}}
                                         @if ($device->site)
                                             <flux:button variant="ghost" size="sm" icon="arrow-right"
                                                 :href="route('sites.show', $device->site)" wire:navigate
@@ -471,69 +511,75 @@
                             {{-- Información --}}
                             <div class="min-w-0 flex-1">
 
-                                <div class="flex flex-wrap items-center gap-1.5">
+                                <div
+                                    class="flex items-start
+                                            justify-between gap-2">
 
-                                    <span class="truncate text-sm font-medium">
-                                        {{ $device->name }}
-                                    </span>
+                                    <div class="min-w-0">
 
-                                    <flux:badge size="sm"
-                                        :color="!$device->is_active
-                                                                                    ? 'zinc'
-                                                                                    : match ($device->status) {
-                                                                                        'online' => 'green',
-                                                                                        'offline' => 'red',
-                                                                                        'error' => 'amber',
-                                                                                        default => 'zinc',
-                                                                                    }">
+                                        <div class="truncate text-sm font-medium">
 
-                                        {{ $device->is_active ? $device->status_label : 'Inactivo' }}
+                                            {{ $device->name }}
 
-                                    </flux:badge>
+                                        </div>
+
+                                        <div class="truncate text-xs text-zinc-500">
+
+                                            {{ $device->site?->name ?? 'Sin instalación' }}
+                                            · {{ $device->brand_label }}
+
+                                        </div>
+
+                                        @if ($device->model)
+                                            <div class="truncate text-xs text-zinc-500">
+                                                {{ $device->model }}
+                                            </div>
+                                        @endif
+
+                                    </div>
+
+                                    <div class="max-w-[50%] text-right">
+
+                                        @include('livewire.devices.partials.status', ['device' => $device])
+
+                                    </div>
 
                                 </div>
 
-                                <div class="mt-0.5 truncate text-xs text-zinc-500">
+                                {{-- Conexión --}}
+                                <div class="mt-2 break-words text-xs">
 
-                                    {{ $device->site?->name ?? 'Sin instalación' }}
-                                    · {{ $device->brand_label }}
-
-                                </div>
-
-                                <div class="mt-1 truncate text-xs text-zinc-500">
-
-                                    {{ $device->host }}
-                                    · {{ $device->connection_type_label }}
+                                    @include('livewire.devices.partials.connection', ['device' => $device])
 
                                 </div>
 
+                                {{-- Canales --}}
                                 <div class="mt-1 text-xs text-zinc-500">
 
                                     {{ $device->cameras_count }}
                                     /
                                     {{ $device->channels_count }}
-                                    canales
+                                    canales configurados
 
                                 </div>
 
                             </div>
 
-                            {{-- Acciones móvil --}}
-                            <div class="flex shrink-0 items-center gap-1">
+                        </div>
 
-                                @can('update', $device)
-                                    <flux:button variant="ghost" size="sm" icon="pencil-square"
-                                        wire:click="$dispatch('edit-device', { deviceId: {{ $device->id }} })"
-                                        title="Editar dispositivo" />
-                                @endcan
+                        {{-- Acciones móvil --}}
+                        <div
+                            class="mt-2 flex flex-wrap items-center
+                                    justify-end gap-1 border-t
+                                    border-zinc-100 pt-2
+                                    dark:border-zinc-800">
 
-                                @if ($device->site)
-                                    <flux:button variant="ghost" size="sm" icon="chevron-right"
-                                        :href="route('sites.show', $device->site)" wire:navigate
-                                        title="Ver instalación" />
-                                @endif
+                            @include('livewire.devices.partials.actions', ['device' => $device])
 
-                            </div>
+                            @if ($device->site)
+                                <flux:button variant="ghost" size="sm" icon="chevron-right"
+                                    :href="route('sites.show', $device->site)" wire:navigate title="Ver instalación" />
+                            @endif
 
                         </div>
 
@@ -568,7 +614,7 @@
 
                 <flux:text>
 
-                    @if ($search || $filterSite || $filterType || $filterBrand || $filterStatus)
+                    @if ($search || $filterSite || $filterType || $filterBrand || $filterStatus || $filterConnection)
                         No se encontraron equipos con estos filtros.
                     @else
                         Todavía no hay dispositivos registrados.
@@ -576,7 +622,7 @@
 
                 </flux:text>
 
-                @if ($search || $filterSite || $filterType || $filterBrand || $filterStatus)
+                @if ($search || $filterSite || $filterType || $filterBrand || $filterStatus || $filterConnection)
                     <flux:button variant="ghost" size="sm" wire:click="clearFilters">
 
                         Limpiar filtros

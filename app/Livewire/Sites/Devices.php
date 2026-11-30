@@ -13,6 +13,11 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 use Throwable;
+use App\Jobs\P2p\ConnectP2pDeviceJob;
+use App\Jobs\P2p\DisconnectP2pDeviceJob;
+use App\Jobs\P2p\RestartP2pDeviceJob;
+use App\Jobs\P2p\CheckP2pDeviceJob;
+use App\Jobs\P2p\ReleaseP2pDeviceJob;
 
 class Devices extends Component
 {
@@ -681,7 +686,7 @@ class Devices extends Component
 
         if ($device->usesP2p()) {
 
-            $message .= ' Conexión P2P pendiente de iniciar.';
+            $message .= ' Utilizá el botón Conectar P2P para iniciar la conexión.';
 
             $this->closeModal();
 
@@ -747,6 +752,225 @@ class Devices extends Component
 
     /*
     |--------------------------------------------------------------------------
+    | Administración de conexiones P2P
+    |--------------------------------------------------------------------------
+    */
+
+    protected function getP2pDevice(int $deviceId): Device
+    {
+        $site = $this->getSite();
+
+        $device = $site->devices()->findOrFail($deviceId);
+
+        $this->authorize('update', $device);
+
+        if (! $device->usesP2p()) {
+            throw ValidationException::withMessages([
+                'p2p' => 'El dispositivo no utiliza conexión P2P.',
+            ]);
+        }
+
+        if (! $device->supportsP2p()) {
+            throw ValidationException::withMessages([
+                'p2p' => 'El fabricante no es compatible con P2P.',
+            ]);
+        }
+
+        return $device;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Conectar dispositivo
+    |--------------------------------------------------------------------------
+    */
+
+    public function connectP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if (! config('p2p.enabled')) {
+
+            session()->flash(
+                'device-error',
+                'El servicio P2P está deshabilitado.'
+            );
+
+            return;
+        }
+
+        if (! $device->is_active) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo está desactivado.'
+            );
+
+            return;
+        }
+
+        if (! $device->isP2pConfigured()) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo no tiene la configuración P2P completa.'
+            );
+
+            return;
+        }
+
+        if ($device->isP2pConnecting()) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo ya está intentando conectarse.'
+            );
+
+            return;
+        }
+
+        ConnectP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de conexión P2P enviada.'
+        );
+
+        $this->dispatch('devices-updated');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Desconectar dispositivo
+    |--------------------------------------------------------------------------
+    */
+
+    public function disconnectP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        DisconnectP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de desconexión P2P enviada.'
+        );
+
+        $this->dispatch('devices-updated');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Reiniciar conexión
+    |--------------------------------------------------------------------------
+    */
+
+    public function restartP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if (! config('p2p.enabled')) {
+
+            session()->flash(
+                'device-error',
+                'El servicio P2P está deshabilitado.'
+            );
+
+            return;
+        }
+
+        if (! $device->is_active) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo está desactivado.'
+            );
+
+            return;
+        }
+
+        if (! $device->isP2pConfigured()) {
+
+            session()->flash(
+                'device-error',
+                'La configuración P2P está incompleta.'
+            );
+
+            return;
+        }
+
+        if ($device->isP2pConnecting()) {
+
+            session()->flash(
+                'device-error',
+                'Hay una conexión P2P en proceso.'
+            );
+
+            return;
+        }
+
+        RestartP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de reinicio P2P enviada.'
+        );
+
+        $this->dispatch('devices-updated');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Comprobar estado P2P
+    |--------------------------------------------------------------------------
+    */
+
+    public function checkP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if (! config('p2p.enabled')) {
+
+            session()->flash(
+                'device-error',
+                'El servicio P2P está deshabilitado.'
+            );
+
+            return;
+        }
+
+        if (! $device->is_active || ! $device->isP2pConnected()) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo no tiene una conexión P2P activa.'
+            );
+
+            return;
+        }
+
+        CheckP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Comprobación de conexión P2P solicitada.'
+        );
+
+        $this->dispatch('devices-updated');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Actualizar interfaz
+    |--------------------------------------------------------------------------
+    */
+
+    public function refreshP2pStatus(): void
+    {
+        $this->getSite();
+    }
+    /*
+    |--------------------------------------------------------------------------
     | Render
     |--------------------------------------------------------------------------
     */
@@ -803,5 +1027,39 @@ class Devices extends Component
             'devices' => $devices,
             'gateways' => $gateways,
         ]);
+    }
+
+    public function releaseP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if ($device->isP2pConnecting()) {
+
+            session()->flash(
+                'device-error',
+                'Hay una conexión P2P en proceso.'
+            );
+
+            return;
+        }
+
+        if (blank($device->p2p_container_name)) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo no tiene un túnel P2P asignado.'
+            );
+
+            return;
+        }
+
+        ReleaseP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de liberación P2P enviada.'
+        );
+
+        $this->dispatch('devices-updated');
     }
 }

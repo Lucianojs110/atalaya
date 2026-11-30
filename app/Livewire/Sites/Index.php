@@ -8,6 +8,7 @@ use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
+use App\Jobs\P2p\ReleaseP2pDeviceJob;
 
 class Index extends Component
 {
@@ -229,5 +230,39 @@ class Index extends Component
             'activeSites' => $activeSites,
             'totalCameras' => $totalCameras,
         ])->layout('components.layouts.app');
+    }
+
+    public function releaseP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if ($device->isP2pConnecting()) {
+
+            session()->flash(
+                'device-error',
+                'Hay una conexión P2P en proceso.'
+            );
+
+            return;
+        }
+
+        if (blank($device->p2p_container_name)) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo no tiene un túnel P2P asignado.'
+            );
+
+            return;
+        }
+
+        ReleaseP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de liberación P2P enviada.'
+        );
+
+        $this->dispatch('devices-updated');
     }
 }

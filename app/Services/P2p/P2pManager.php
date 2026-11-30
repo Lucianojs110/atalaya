@@ -73,6 +73,10 @@ class P2pManager
         return $this->driver($device)
             ->isConnected($device);
     }
+    public function release(Device $device): void
+    {
+        $this->driver($device)->release($device);
+    }
 
     public function getRtspUrl(
         Device $device,

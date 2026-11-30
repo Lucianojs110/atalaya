@@ -63,8 +63,10 @@ class Device extends Model
         'username',
         'password',
 
+
         // P2P
         'p2p_status',
+        'p2p_desired_connected',
         'p2p_local_port',
         'p2p_container_name',
         'p2p_connected_at',
@@ -117,6 +119,8 @@ class Device extends Model
             'last_checked_at' => 'datetime',
 
             // P2P
+
+            'p2p_desired_connected' => 'boolean',
             'p2p_local_port' => 'integer',
             'p2p_connected_at' => 'datetime',
             'p2p_last_checked_at' => 'datetime',
@@ -353,6 +357,42 @@ class Device extends Model
             && $this->p2p_status === self::P2P_CONNECTING;
     }
 
+    public function wantsP2pConnection(): bool
+    {
+        return $this->usesP2p()
+            && $this->p2p_desired_connected;
+    }
+
+    public function shouldMaintainP2pConnection(): bool
+    {
+        return $this->is_active
+            && $this->isP2pConfigured()
+            && $this->wantsP2pConnection();
+    }
+
+    public function needsP2pReconnect(): bool
+    {
+        return $this->shouldMaintainP2pConnection()
+            && in_array($this->p2p_status, [
+                self::P2P_DISCONNECTED,
+                self::P2P_ERROR,
+            ], true);
+    }
+
+    public function requestP2pConnection(): void
+    {
+        $this->update([
+            'p2p_desired_connected' => true,
+        ]);
+    }
+
+    public function requestP2pDisconnection(): void
+    {
+        $this->update([
+            'p2p_desired_connected' => false,
+        ]);
+    }
+
     public function markP2pConnecting(): void
     {
         $this->update([
@@ -376,6 +416,7 @@ class Device extends Model
     {
         $this->update([
             'p2p_status' => self::P2P_DISCONNECTED,
+            'p2p_connected_at' => null,
             'p2p_last_checked_at' => now(),
             'p2p_last_error' => null,
         ]);
@@ -446,5 +487,23 @@ class Device extends Model
             self::P2P_ERROR => 'Error',
             default => 'Sin comprobar',
         };
+    }
+
+    public function scopeP2pDesiredConnected(
+        Builder $query
+    ): Builder {
+        return $query->p2p()
+            ->where('p2p_desired_connected', true);
+    }
+
+    public function scopeP2pNeedsReconnect(
+        Builder $query
+    ): Builder {
+        return $query->active()
+            ->p2pDesiredConnected()
+            ->whereIn('p2p_status', [
+                self::P2P_DISCONNECTED,
+                self::P2P_ERROR,
+            ]);
     }
 }

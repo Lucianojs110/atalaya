@@ -37,4 +37,18 @@ return [
 
     'queue' => env('P2P_QUEUE', 'p2p'),
 
+    'reconnect' => [
+
+        'enabled' => env(
+            'P2P_AUTO_RECONNECT',
+            true
+        ),
+
+        'retry_interval' => (int) env(
+            'P2P_RECONNECT_INTERVAL',
+            120
+        ),
+
+    ],
+
 ];

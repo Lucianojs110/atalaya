@@ -42,6 +42,23 @@ class CameraStreamService
                 );
             }
 
+            $device = $stream->camera->device;
+
+            if ($device->usesP2p()) {
+
+                if (! config('p2p.enabled')) {
+                    throw new RuntimeException(
+                        'El servicio P2P está deshabilitado.'
+                    );
+                }
+
+                if (! $device->isP2pConnected()) {
+                    throw new RuntimeException(
+                        'El dispositivo P2P no está conectado.'
+                    );
+                }
+            }
+
             $source = $this->rtspUrlService->build($stream);
 
             $configuration = [

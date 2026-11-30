@@ -4,13 +4,19 @@ namespace App\Services\Cameras;
 
 use App\Models\Camera;
 use App\Models\CameraStream;
+use App\Services\P2p\P2pManager;
 use InvalidArgumentException;
+use RuntimeException;
 
 class RtspUrlService
 {
+    public function __construct(
+        private P2pManager $p2pManager
+    ) {}
+
     /*
     |--------------------------------------------------------------------------
-    | Generate stream path
+    | Generar ruta del stream
     |--------------------------------------------------------------------------
     */
 
@@ -90,20 +96,74 @@ class RtspUrlService
 
     /*
     |--------------------------------------------------------------------------
-    | Build RTSP URL
+    | Construir URL RTSP
     |--------------------------------------------------------------------------
     */
 
     public function build(CameraStream $stream): string
     {
+        $stream->loadMissing('camera.device');
+
+        $camera = $stream->camera;
+        $device = $camera?->device;
+
+        if (! $camera || ! $device) {
+            throw new RuntimeException(
+                'El stream no tiene un dispositivo asociado.'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Conexión P2P
+        |--------------------------------------------------------------------------
+        */
+
+        if ($device->usesP2p()) {
+
+            if (! config('p2p.enabled')) {
+                throw new RuntimeException(
+                    'El servicio P2P está deshabilitado.'
+                );
+            }
+
+            if (! $this->p2pManager->supports($device)) {
+                throw new RuntimeException(
+                    'El dispositivo no es compatible con P2P.'
+                );
+            }
+
+            if (! $device->isP2pConnected()) {
+                throw new RuntimeException(
+                    'El dispositivo P2P no está conectado.'
+                );
+            }
+
+            return $this->p2pManager->getRtspUrl(
+                $device,
+                $camera->channel,
+                $stream->type
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | URL personalizada
+        |--------------------------------------------------------------------------
+        */
+
         if ($stream->hasCustomUrl()) {
             return $stream->custom_url;
         }
 
-        $camera = $stream->camera;
-        $device = $camera->device;
+        /*
+        |--------------------------------------------------------------------------
+        | Conexión directa o VPN
+        |--------------------------------------------------------------------------
+        */
 
         $host = $device->host ?: $device->local_ip;
+
         $port = $device->rtsp_port ?: 554;
 
         if (blank($host)) {
@@ -113,12 +173,15 @@ class RtspUrlService
         }
 
         /*
-         * Authentication
-         */
+        |--------------------------------------------------------------------------
+        | Autenticación
+        |--------------------------------------------------------------------------
+        */
 
         $auth = '';
 
         if (filled($device->username)) {
+
             $auth = rawurlencode($device->username)
                 . ':'
                 . rawurlencode((string) $device->password)
@@ -126,8 +189,10 @@ class RtspUrlService
         }
 
         /*
-         * Stream path
-         */
+        |--------------------------------------------------------------------------
+        | Ruta del stream
+        |--------------------------------------------------------------------------
+        */
 
         $path = $stream->stream_path
             ?: $this->generatePath(

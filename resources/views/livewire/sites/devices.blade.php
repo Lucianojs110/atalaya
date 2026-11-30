@@ -6,6 +6,7 @@
                 dark:border-zinc-700 dark:bg-zinc-900">
 
         {{-- Cabecera --}}
+
         <div class="flex flex-col gap-4 sm:flex-row
                     sm:items-center sm:justify-between">
 
@@ -34,6 +35,7 @@
         <flux:separator class="my-4" />
 
         {{-- Mensaje de éxito --}}
+
         @if (session()->has('device-success'))
             <div
                 class="mb-4 flex items-center gap-2
@@ -48,7 +50,35 @@
             </div>
         @endif
 
+        {{-- Mensaje de error --}}
+
+        @if (session()->has('device-error'))
+            <div
+                class="mb-4 flex items-center gap-2
+                        rounded-lg bg-red-50 p-3 text-sm
+                        text-red-700 dark:bg-red-950
+                        dark:text-red-300">
+
+                <flux:icon.exclamation-circle class="size-5 shrink-0" />
+
+                {{ session('device-error') }}
+
+            </div>
+        @endif
+
+        @error('p2p')
+            <div
+                class="mb-4 rounded-lg bg-red-50 p-3
+                        text-sm text-red-700
+                        dark:bg-red-950 dark:text-red-300">
+
+                {{ $message }}
+
+            </div>
+        @enderror
+
         {{-- Filtros --}}
+
         <div class="mb-4 grid grid-cols-1 gap-3
                     sm:grid-cols-2 lg:grid-cols-4">
 
@@ -105,324 +135,318 @@
 
         </div>
 
-        @if ($devices->isNotEmpty())
+        {{-- Listado de dispositivos --}}
 
-            {{-- Tabla escritorio --}}
-            <div class="hidden overflow-x-auto md:block">
+        <div @if (!$showModal && $devices->contains(fn($device) => $device->usesP2p())) wire:poll.5s.visible="refreshP2pStatus" @endif>
 
-                <table class="w-full text-left text-sm">
+            @if ($devices->isNotEmpty())
 
-                    <thead
-                        class="border-b border-zinc-200
-                                  text-zinc-500 dark:border-zinc-700
-                                  dark:text-zinc-400">
+                {{-- Tabla escritorio --}}
 
-                        <tr>
+                <div class="hidden overflow-x-auto md:block">
 
-                            <th class="px-3 py-3 font-medium">
-                                Dispositivo
-                            </th>
+                    <table class="w-full text-left text-sm">
 
-                            <th class="px-3 py-3 font-medium">
-                                Conexión
-                            </th>
+                        <thead
+                            class="border-b border-zinc-200
+                                      text-zinc-500
+                                      dark:border-zinc-700
+                                      dark:text-zinc-400">
 
-                            <th class="px-3 py-3 font-medium">
-                                Canales
-                            </th>
+                            <tr>
 
-                            <th class="px-3 py-3 font-medium">
-                                Estado
-                            </th>
+                                <th class="px-3 py-3 font-medium">
+                                    Dispositivo
+                                </th>
 
-                            <th class="px-3 py-3 text-right font-medium">
-                                Acciones
-                            </th>
+                                <th class="px-3 py-3 font-medium">
+                                    Conexión
+                                </th>
 
-                        </tr>
+                                <th class="px-3 py-3 font-medium">
+                                    Canales
+                                </th>
 
-                    </thead>
+                                <th class="px-3 py-3 font-medium">
+                                    Estado
+                                </th>
 
-                    <tbody class="divide-y divide-zinc-200
-                                  dark:divide-zinc-700">
+                                <th class="px-3 py-3 text-right font-medium">
+                                    Acciones
+                                </th>
 
-                        @foreach ($devices as $device)
-                            <tr wire:key="device-row-{{ $device->id }}"
-                                class="hover:bg-zinc-50
-                                       dark:hover:bg-zinc-800/50">
+                            </tr>
 
-                                {{-- Dispositivo --}}
-                                <td class="px-3 py-4">
+                        </thead>
 
-                                    <div class="flex items-center gap-3">
+                        <tbody
+                            class="divide-y divide-zinc-200
+                                      dark:divide-zinc-700">
 
-                                        <div
-                                            class="flex size-10 shrink-0
-                                                    items-center justify-center
-                                                    rounded-lg bg-blue-50
-                                                    text-blue-600
-                                                    dark:bg-blue-950
-                                                    dark:text-blue-400">
+                            @foreach ($devices as $device)
+                                <tr wire:key="device-row-{{ $device->id }}"
+                                    class="hover:bg-zinc-50
+                                           dark:hover:bg-zinc-800/50">
 
-                                            @if ($device->isIpCamera())
-                                                <flux:icon.video-camera class="size-5" />
-                                            @else
-                                                <flux:icon.server class="size-5" />
-                                            @endif
+                                    {{-- Dispositivo --}}
 
-                                        </div>
+                                    <td class="px-3 py-4">
 
-                                        <div>
+                                        <div class="flex items-center gap-3">
 
-                                            <div class="font-medium">
-                                                {{ $device->name }}
-                                            </div>
+                                            <div
+                                                class="flex size-10 shrink-0
+                                                        items-center justify-center
+                                                        rounded-lg bg-blue-50
+                                                        text-blue-600
+                                                        dark:bg-blue-950
+                                                        dark:text-blue-400">
 
-                                            <div class="text-xs text-zinc-500">
-
-                                                {{ $device->type_label }}
-                                                ·
-                                                {{ $device->brand_label }}
-
-                                                @if ($device->model)
-                                                    · {{ $device->model }}
+                                                @if ($device->isIpCamera())
+                                                    <flux:icon.video-camera class="size-5" />
+                                                @else
+                                                    <flux:icon.server class="size-5" />
                                                 @endif
 
                                             </div>
 
+                                            <div>
+
+                                                <div class="font-medium">
+                                                    {{ $device->name }}
+                                                </div>
+
+                                                <div class="text-xs text-zinc-500">
+
+                                                    {{ $device->type_label }}
+                                                    · {{ $device->brand_label }}
+
+                                                    @if ($device->model)
+                                                        · {{ $device->model }}
+                                                    @endif
+
+                                                </div>
+
+                                            </div>
+
                                         </div>
 
-                                    </div>
+                                    </td>
 
-                                </td>
+                                    {{-- Conexión --}}
 
-                                {{-- Conexión --}}
-                                <td class="px-3 py-4">
+                                    <td class="px-3 py-4">
 
-                                    <div class="font-medium">
-                                        {{ $device->host }}
+                                        @include('livewire.devices.partials.connection', [
+                                            'device' => $device,
+                                        ])
+
+                                    </td>
+
+                                    {{-- Canales --}}
+
+                                    <td class="px-3 py-4">
+
+                                        <div class="font-medium">
+
+                                            {{ $device->cameras_count }}
+                                            /
+                                            {{ $device->channels_count }}
+
+                                        </div>
+
+                                        <div class="text-xs text-zinc-500">
+                                            Configurados
+                                        </div>
+
+                                    </td>
+
+                                    {{-- Estado --}}
+
+                                    <td class="px-3 py-4">
+
+                                        @include('livewire.devices.partials.status', ['device' => $device])
+
+                                    </td>
+
+                                    {{-- Acciones --}}
+
+                                    <td class="px-3 py-4">
+
+                                        <div class="flex justify-end">
+
+                                            @include('livewire.devices.partials.actions', [
+                                                'device' => $device,
+                                            ])
+
+                                        </div>
+
+                                    </td>
+
+                                </tr>
+                            @endforeach
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+                {{-- Tarjetas móviles --}}
+
+                <div class="space-y-3 md:hidden">
+
+                    @foreach ($devices as $device)
+                        <div wire:key="device-mobile-{{ $device->id }}"
+                            class="rounded-lg border border-zinc-200
+                                   p-3 dark:border-zinc-700">
+
+                            {{-- Cabecera --}}
+
+                            <div class="flex items-start gap-3">
+
+                                <div
+                                    class="flex size-10 shrink-0
+                                            items-center justify-center
+                                            rounded-lg bg-blue-50
+                                            text-blue-600
+                                            dark:bg-blue-950
+                                            dark:text-blue-400">
+
+                                    @if ($device->isIpCamera())
+                                        <flux:icon.video-camera class="size-5" />
+                                    @else
+                                        <flux:icon.server class="size-5" />
+                                    @endif
+
+                                </div>
+
+                                <div class="min-w-0 flex-1">
+
+                                    <div class="truncate font-medium">
+                                        {{ $device->name }}
                                     </div>
 
                                     <div class="text-xs text-zinc-500">
 
-                                        {{ $device->connection_type_label }}
+                                        {{ $device->type_label }}
+                                        · {{ $device->brand_label }}
 
-                                        · RTSP {{ $device->rtsp_port }}
+                                        @if ($device->model)
+                                            · {{ $device->model }}
+                                        @endif
 
                                     </div>
 
-                                </td>
+                                </div>
 
-                                {{-- Canales --}}
-                                <td class="px-3 py-4">
+                            </div>
 
-                                    <div class="font-medium">
+                            {{-- Información --}}
+
+                            <div class="mt-3 grid grid-cols-2 gap-3">
+
+                                <div class="min-w-0 break-words text-sm">
+
+                                    @include('livewire.devices.partials.connection', ['device' => $device])
+
+                                    <div class="mt-1 text-xs text-zinc-500">
 
                                         {{ $device->cameras_count }}
                                         /
                                         {{ $device->channels_count }}
+                                        canales configurados
 
                                     </div>
 
-                                    <div class="text-xs text-zinc-500">
-                                        Configurados
-                                    </div>
-
-                                </td>
-
-                                {{-- Estado --}}
-                                <td class="px-3 py-4">
-
-                                    @if (!$device->is_active)
-                                        <flux:badge color="zinc" size="sm">
-                                            Inactivo
-                                        </flux:badge>
-                                    @else
-                                        <flux:badge size="sm"
-                                            :color="match ($device->status) {
-                                                                                                                                        'online' => 'green',
-                                                                                                                                        'offline' => 'red',
-                                                                                                                                        'error' => 'amber',
-                                                                                                                                        default => 'zinc',
-                                                                                                                                    }">
-
-                                            {{ $device->status_label }}
-
-                                        </flux:badge>
-                                    @endif
-
-                                </td>
-
-                                {{-- Acciones --}}
-                                <td class="px-3 py-4 text-right">
-
-                                    @can('update', $device)
-                                        <flux:button variant="ghost" size="sm" icon="pencil-square"
-                                            wire:click="edit({{ $device->id }})">
-
-                                            Editar
-
-                                        </flux:button>
-                                    @endcan
-
-                                </td>
-
-                            </tr>
-                        @endforeach
-
-                    </tbody>
-
-                </table>
-
-            </div>
-
-            {{-- Tarjetas móviles --}}
-            <div class="space-y-3 md:hidden">
-
-                @foreach ($devices as $device)
-                    <div wire:key="device-mobile-{{ $device->id }}"
-                        class="rounded-lg border border-zinc-200 p-3
-                               dark:border-zinc-700">
-
-                        <div class="flex items-start gap-3">
-
-                            <div
-                                class="flex size-10 shrink-0
-                                        items-center justify-center
-                                        rounded-lg bg-blue-50
-                                        text-blue-600 dark:bg-blue-950
-                                        dark:text-blue-400">
-
-                                @if ($device->isIpCamera())
-                                    <flux:icon.video-camera class="size-5" />
-                                @else
-                                    <flux:icon.server class="size-5" />
-                                @endif
-
-                            </div>
-
-                            <div class="min-w-0 flex-1">
-
-                                <div class="truncate font-medium">
-                                    {{ $device->name }}
                                 </div>
 
-                                <div class="text-xs text-zinc-500">
+                                <div class="min-w-0 text-right">
 
-                                    {{ $device->type_label }}
-                                    ·
-                                    {{ $device->brand_label }}
+                                    @include('livewire.devices.partials.status', ['device' => $device])
 
                                 </div>
 
                             </div>
 
-                            <flux:badge size="sm"
-                                :color="!$device->is_active
-                                                                                                    ? 'zinc'
-                                                                                                    : match ($device->status) {
-                                                                                                        'online' => 'green',
-                                                                                                        'offline' => 'red',
-                                                                                                        'error' => 'amber',
-                                                                                                        default => 'zinc',
-                                                                                                    }">
-
-                                {{ $device->is_active ? $device->status_label : 'Inactivo' }}
-
-                            </flux:badge>
-
-                        </div>
-
-                        <div class="mt-3 flex items-center
-                                    justify-between gap-2">
-
-                            <div class="min-w-0 text-xs text-zinc-500">
-
-                                <div class="truncate">
-
-                                    {{ $device->host }}
-                                    · {{ $device->connection_type_label }}
-
-                                </div>
-
-                                <div class="mt-1">
-
-                                    {{ $device->cameras_count }}
-                                    /
-                                    {{ $device->channels_count }}
-                                    canales configurados
-
-                                </div>
-
-                            </div>
+                            {{-- Acciones --}}
 
                             @can('update', $device)
-                                <flux:button variant="ghost" size="sm" icon="pencil-square"
-                                    wire:click="edit({{ $device->id }})">
+                                <div
+                                    class="mt-3 flex justify-end
+                                            border-t border-zinc-100
+                                            pt-2 dark:border-zinc-800">
 
-                                    Editar
+                                    @include('livewire.devices.partials.actions', ['device' => $device])
 
-                                </flux:button>
+                                </div>
                             @endcan
 
                         </div>
+                    @endforeach
+
+                </div>
+
+                {{-- Paginación --}}
+
+                @if ($devices->hasPages())
+                    <div class="mt-4">
+                        {{ $devices->links() }}
+                    </div>
+                @endif
+            @else
+                {{-- Estado vacío --}}
+
+                <div
+                    class="flex flex-col items-center
+                            justify-center gap-3 py-10 text-center">
+
+                    <div class="rounded-xl bg-zinc-100 p-4
+                                dark:bg-zinc-800">
+
+                        <flux:icon.server class="size-8 text-zinc-400" />
 
                     </div>
-                @endforeach
 
-            </div>
+                    <flux:heading>
+                        No hay dispositivos
+                    </flux:heading>
 
-            {{-- Paginación --}}
-            @if ($devices->hasPages())
-                <div class="mt-4">
-                    {{ $devices->links() }}
-                </div>
-            @endif
-        @else
-            {{-- Estado vacío --}}
-            <div class="flex flex-col items-center
-                        justify-center gap-3 py-10 text-center">
+                    <flux:text>
 
-                <div class="rounded-xl bg-zinc-100 p-4
-                            dark:bg-zinc-800">
+                        @if ($search || $filterType || $filterStatus)
+                            No se encontraron dispositivos
+                            con estos filtros.
+                        @else
+                            Agregá un DVR, NVR o cámara IP
+                            para comenzar a configurar
+                            esta instalación.
+                        @endif
 
-                    <flux:icon.server class="size-8 text-zinc-400" />
+                    </flux:text>
 
-                </div>
+                    @if (!$search && !$filterType && !$filterStatus)
+                        @can('create', [\App\Models\Device::class, $site])
+                            <flux:button variant="primary" icon="plus" size="sm" wire:click="create">
 
-                <flux:heading>
-                    No hay dispositivos
-                </flux:heading>
+                                Agregar dispositivo
 
-                <flux:text>
-
-                    @if ($search || $filterType || $filterStatus)
-                        No se encontraron dispositivos con estos filtros.
-                    @else
-                        Agregá un DVR, NVR o cámara IP
-                        para comenzar a configurar esta instalación.
+                            </flux:button>
+                        @endcan
                     @endif
 
-                </flux:text>
+                </div>
 
-                @if (!$search && !$filterType && !$filterStatus)
-                    @can('create', [\App\Models\Device::class, $site])
-                        <flux:button variant="primary" icon="plus" size="sm" wire:click="create">
+            @endif
 
-                            Agregar dispositivo
-
-                        </flux:button>
-                    @endcan
-                @endif
-
-            </div>
-
-        @endif
+        </div>
 
     </div>
 
     {{-- Modal --}}
-    @can('create', [\App\Models\Device::class, $site])
+
+    @if ($showModal)
         @include('livewire.devices.partials.modal')
-    @endcan
+    @endif
+
 </div>

@@ -14,6 +14,8 @@ interface P2pConnectorInterface
 
     public function restart(Device $device): void;
 
+    public function release(Device $device): void;
+
     public function isConnected(Device $device): bool;
 
     public function getRtspUrl(
