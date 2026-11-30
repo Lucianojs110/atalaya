@@ -5,13 +5,13 @@ namespace App\Livewire\Sites;
 use App\Models\Device;
 use App\Models\Gateway;
 use App\Models\Site;
+use App\Services\Cameras\DeviceSyncService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
-use App\Services\Cameras\DeviceSyncService;
 use Throwable;
 
 class Devices extends Component
@@ -41,6 +41,7 @@ class Devices extends Component
     public string $type = Device::TYPE_IP_CAMERA;
     public string $brand = Device::BRAND_HIKVISION;
     public string $model = '';
+    public string $serialNumber = '';
 
     public string $connectionType = Device::CONNECTION_VPN;
 
@@ -106,6 +107,12 @@ class Devices extends Component
         $this->resetPage('devicesPage');
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Campos reactivos
+    |--------------------------------------------------------------------------
+    */
+
     public function updatedType(): void
     {
         if ($this->type === Device::TYPE_IP_CAMERA) {
@@ -113,11 +120,35 @@ class Devices extends Component
         }
     }
 
+    public function updatedBrand(): void
+    {
+        if (
+            $this->brand !== Device::BRAND_DAHUA
+            && $this->connectionType === Device::CONNECTION_P2P
+        ) {
+            $this->connectionType = Device::CONNECTION_VPN;
+        }
+
+        $this->resetValidation('connectionType');
+    }
+
     public function updatedConnectionType(): void
     {
-        if ($this->connectionType === Device::CONNECTION_DIRECT) {
+        if ($this->connectionType !== Device::CONNECTION_VPN) {
             $this->gatewayId = null;
         }
+
+        $this->resetValidation([
+            'host',
+            'localIp',
+            'gatewayId',
+            'rtspPort',
+            'httpPort',
+            'serialNumber',
+            'username',
+            'password',
+            'connectionType',
+        ]);
     }
 
     /*
@@ -128,8 +159,14 @@ class Devices extends Component
 
     protected function rules(): array
     {
+        $isP2p = $this->connectionType === Device::CONNECTION_P2P;
+
         return [
-            'name' => ['required', 'string', 'max:255'],
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+            ],
 
             'type' => [
                 'required',
@@ -150,35 +187,80 @@ class Devices extends Component
                 ]),
             ],
 
-            'model' => ['nullable', 'string', 'max:255'],
+            'model' => [
+                'nullable',
+                'string',
+                'max:255',
+            ],
+
+            'serialNumber' => [
+                $isP2p ? 'required' : 'nullable',
+                'string',
+                'max:255',
+            ],
 
             'connectionType' => [
                 'required',
-                Rule::in([
-                    Device::CONNECTION_DIRECT,
-                    Device::CONNECTION_VPN,
-                ]),
+
+                Rule::in(
+                    $this->brand === Device::BRAND_DAHUA
+                        ? [
+                            Device::CONNECTION_DIRECT,
+                            Device::CONNECTION_VPN,
+                            Device::CONNECTION_P2P,
+                        ]
+                        : [
+                            Device::CONNECTION_DIRECT,
+                            Device::CONNECTION_VPN,
+                        ]
+                ),
             ],
 
             'gatewayId' => [
                 'nullable',
                 'integer',
+
                 Rule::exists('gateways', 'id')
                     ->where('site_id', $this->siteId)
                     ->whereNull('deleted_at'),
             ],
 
-            'host' => ['required', 'string', 'max:255'],
+            'host' => [
+                $isP2p ? 'nullable' : 'required',
+                'string',
+                'max:255',
+            ],
 
-            'localIp' => ['nullable', 'ip'],
+            'localIp' => [
+                'nullable',
+                'ip',
+            ],
 
-            'rtspPort' => ['required', 'integer', 'min:1', 'max:65535'],
+            'rtspPort' => [
+                $isP2p ? 'nullable' : 'required',
+                'integer',
+                'min:1',
+                'max:65535',
+            ],
 
-            'httpPort' => ['required', 'integer', 'min:1', 'max:65535'],
+            'httpPort' => [
+                $isP2p ? 'nullable' : 'required',
+                'integer',
+                'min:1',
+                'max:65535',
+            ],
 
-            'username' => ['nullable', 'string', 'max:255'],
+            'username' => [
+                'nullable',
+                'string',
+                'max:255',
+            ],
 
-            'password' => ['nullable', 'string', 'max:255'],
+            'password' => [
+                'nullable',
+                'string',
+                'max:255',
+            ],
 
             'channelsCount' => [
                 'required',
@@ -187,9 +269,15 @@ class Devices extends Component
                 'max:256',
             ],
 
-            'isActive' => ['boolean'],
+            'isActive' => [
+                'boolean',
+            ],
 
-            'notes' => ['nullable', 'string', 'max:5000'],
+            'notes' => [
+                'nullable',
+                'string',
+                'max:5000',
+            ],
         ];
     }
 
@@ -200,6 +288,7 @@ class Devices extends Component
             'type' => 'tipo de dispositivo',
             'brand' => 'fabricante',
             'model' => 'modelo',
+            'serialNumber' => 'número de serie',
             'connectionType' => 'tipo de conexión',
             'gatewayId' => 'gateway',
             'host' => 'host',
@@ -227,6 +316,7 @@ class Devices extends Component
             'type',
             'brand',
             'model',
+            'serialNumber',
             'connectionType',
             'gatewayId',
             'host',
@@ -266,15 +356,18 @@ class Devices extends Component
 
         $this->deviceId = $device->id;
 
+        // Información general
         $this->name = $device->name;
         $this->type = $device->type;
         $this->brand = $device->brand;
         $this->model = $device->model ?? '';
+        $this->serialNumber = $device->serial_number ?? '';
 
+        // Conexión
         $this->connectionType = $device->connection_type;
         $this->gatewayId = $device->gateway_id;
 
-        $this->host = $device->host;
+        $this->host = $device->host ?? '';
         $this->localIp = $device->local_ip ?? '';
 
         $this->rtspPort = $device->rtsp_port;
@@ -284,6 +377,7 @@ class Devices extends Component
         $this->username = '';
         $this->password = '';
 
+        // Configuración adicional
         $this->channelsCount = $device->channels_count;
         $this->isActive = $device->is_active;
         $this->notes = $device->notes ?? '';
@@ -325,10 +419,21 @@ class Devices extends Component
             $this->authorize('create', [Device::class, $site]);
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Normalizar datos
+        |--------------------------------------------------------------------------
+        */
+
         $this->name = trim($this->name);
         $this->host = trim($this->host);
+        $this->serialNumber = trim($this->serialNumber);
+        $this->username = trim($this->username);
+        $this->localIp = trim($this->localIp);
 
-        if ($this->connectionType === Device::CONNECTION_DIRECT) {
+        $isP2p = $this->connectionType === Device::CONNECTION_P2P;
+
+        if ($this->connectionType !== Device::CONNECTION_VPN) {
             $this->gatewayId = null;
         }
 
@@ -340,57 +445,138 @@ class Devices extends Component
             $this->channelsCount = 1;
         }
 
-        $this->validate();
-
-        // El host debe ser una IP o un dominio, no una URL RTSP.
-        $validIp = filter_var($this->host, FILTER_VALIDATE_IP);
-
-        $validDomain = filter_var(
-            $this->host,
-            FILTER_VALIDATE_DOMAIN,
-            FILTER_FLAG_HOSTNAME
-        );
-
-        if (! $validIp && ! $validDomain) {
-            throw ValidationException::withMessages([
-                'host' => 'Ingresá una dirección IP o un dominio válido, sin protocolo ni puerto.',
-            ]);
+        if ($isP2p) {
+            $this->host = '';
+            $this->localIp = '';
+            $this->gatewayId = null;
+            $this->rtspPort = 554;
+            $this->httpPort = 80;
         }
 
-        // Evitar reducir canales si existen cámaras configuradas.
+        $this->validate();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validar conexión P2P
+        |--------------------------------------------------------------------------
+        */
+
+        if ($isP2p) {
+
+            $username = $this->username !== ''
+                ? $this->username
+                : $device?->username;
+
+            $password = $this->password !== ''
+                ? $this->password
+                : $device?->password;
+
+            $errors = [];
+
+            if (blank($username)) {
+                $errors['username'] =
+                    'Ingresá el usuario del dispositivo.';
+            }
+
+            if (blank($password)) {
+                $errors['password'] =
+                    'Ingresá la contraseña del dispositivo.';
+            }
+
+            if ($errors !== []) {
+                throw ValidationException::withMessages($errors);
+            }
+        } else {
+
+            /*
+            |--------------------------------------------------------------------------
+            | Validar conexión directa o VPN
+            |--------------------------------------------------------------------------
+            */
+
+            $validIp = filter_var(
+                $this->host,
+                FILTER_VALIDATE_IP
+            );
+
+            $validDomain = filter_var(
+                $this->host,
+                FILTER_VALIDATE_DOMAIN,
+                FILTER_FLAG_HOSTNAME
+            );
+
+            if (! $validIp && ! $validDomain) {
+                throw ValidationException::withMessages([
+                    'host' =>
+                    'Ingresá una dirección IP o un dominio válido, '
+                        . 'sin protocolo ni puerto.',
+                ]);
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validar cantidad de canales
+        |--------------------------------------------------------------------------
+        */
+
         if (
-            $device && $device->cameras()
+            $device
+            && $device->cameras()
             ->where('channel', '>', (int) $this->channelsCount)
             ->exists()
         ) {
-
             throw ValidationException::withMessages([
-                'channelsCount' => 'Existen cámaras configuradas en canales superiores.',
+                'channelsCount' =>
+                'Existen cámaras configuradas en canales superiores.',
             ]);
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Preparar datos
+        |--------------------------------------------------------------------------
+        */
+
         $data = [
+            // Identificación
             'name' => $this->name,
             'type' => $this->type,
             'brand' => $this->brand,
             'model' => $this->model ?: null,
+            'serial_number' => $this->serialNumber ?: null,
 
+            // Conexión
             'connection_type' => $this->connectionType,
             'gateway_id' => $this->gatewayId,
 
-            'host' => $this->host,
-            'local_ip' => $this->localIp ?: null,
+            'host' => $isP2p
+                ? null
+                : $this->host,
+
+            'local_ip' => $isP2p
+                ? null
+                : ($this->localIp ?: null),
 
             'rtsp_port' => (int) $this->rtspPort,
             'http_port' => (int) $this->httpPort,
 
+            // Configuración
             'channels_count' => (int) $this->channelsCount,
             'is_active' => $this->isActive,
-
             'notes' => $this->notes ?: null,
         ];
 
-        // En edición, dejar vacío conserva el valor existente.
+        /*
+        |--------------------------------------------------------------------------
+        | Credenciales
+        |--------------------------------------------------------------------------
+        |
+        | En edición, dejar los campos vacíos conserva los valores
+        | existentes. El modelo se encarga de encriptarlos.
+        |
+        */
+
         if ($this->username !== '') {
             $data['username'] = $this->username;
         }
@@ -399,26 +585,66 @@ class Devices extends Component
             $data['password'] = $this->password;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Actualizar dispositivo existente
+        |--------------------------------------------------------------------------
+        */
+
         if ($device) {
+
+            // Protección temporal hasta implementar
+            // la administración de contenedores P2P.
+            if ($device->p2p_container_name) {
+                throw ValidationException::withMessages([
+                    'connectionType' =>
+                    'El dispositivo tiene un túnel P2P asignado. '
+                        . 'Primero debe detenerse y liberarse la conexión.',
+                ]);
+            }
+
+            // Evitar dejar streams anteriores activos al pasar a P2P.
+            // Se habilitará cuando implementemos DeviceSyncService para P2P.
+            if (
+                $isP2p
+                && ! $device->usesP2p()
+                && $device->cameras()->exists()
+            ) {
+                throw ValidationException::withMessages([
+                    'connectionType' =>
+                    'Este dispositivo ya tiene cámaras configuradas. '
+                        . 'La migración de conexiones existentes a P2P '
+                        . 'todavía no está disponible.',
+                ]);
+            }
 
             $device->fill($data);
 
-            // Si cambia la conexión, debe comprobarse nuevamente.
-            if ($device->isDirty([
+            $connectionChanged = $device->isDirty([
                 'host',
                 'local_ip',
                 'rtsp_port',
                 'http_port',
                 'gateway_id',
                 'connection_type',
+                'serial_number',
                 'username',
                 'password',
                 'brand',
                 'type',
-            ])) {
+            ]);
+
+            if ($connectionChanged) {
+
+                // Estado general
                 $device->status = Device::STATUS_UNKNOWN;
                 $device->last_checked_at = null;
                 $device->last_error = null;
+
+                // Estado P2P
+                $device->p2p_status = Device::P2P_DISCONNECTED;
+                $device->p2p_last_error = null;
+                $device->p2p_last_checked_at = null;
             }
 
             $device->save();
@@ -426,12 +652,55 @@ class Devices extends Component
             $message = 'Dispositivo actualizado correctamente.';
         } else {
 
-            $device = $site->devices()->create(array_merge($data, [
-                'status' => Device::STATUS_UNKNOWN,
-            ]));
+            /*
+            |--------------------------------------------------------------------------
+            | Crear dispositivo
+            |--------------------------------------------------------------------------
+            */
+
+            $device = $site->devices()->create(
+                array_merge($data, [
+                    'status' => Device::STATUS_UNKNOWN,
+                    'p2p_status' => Device::P2P_DISCONNECTED,
+                ])
+            );
 
             $message = 'Dispositivo agregado correctamente.';
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Dispositivos P2P
+        |--------------------------------------------------------------------------
+        |
+        | Por ahora guardamos la configuración sin iniciar el túnel.
+        | La sincronización de cámaras se realizará después de
+        | establecer la conexión P2P.
+        |
+        */
+
+        if ($device->usesP2p()) {
+
+            $message .= ' Conexión P2P pendiente de iniciar.';
+
+            $this->closeModal();
+
+            $this->dispatch('devices-updated');
+
+            session()->flash('device-success', $message);
+
+            return;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Sincronización con MediaMTX
+        |--------------------------------------------------------------------------
+        |
+        | Mantener el comportamiento original para conexiones
+        | directas y VPN.
+        |
+        */
 
         try {
 
@@ -442,7 +711,8 @@ class Devices extends Component
 
             $device->update([
                 'status' => Device::STATUS_UNKNOWN,
-                'last_error' => 'Error de sincronización con MediaMTX.',
+                'last_error' =>
+                'Error de sincronización con MediaMTX.',
             ]);
 
             $this->dispatch('devices-updated');
@@ -461,6 +731,12 @@ class Devices extends Component
 
             return;
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Finalizar
+        |--------------------------------------------------------------------------
+        */
 
         $this->closeModal();
 
@@ -483,15 +759,16 @@ class Devices extends Component
             ->with('gateway')
             ->withCount('cameras');
 
-        if ($this->search !== '') {
+        $search = trim($this->search);
 
-            $search = trim($this->search);
+        if ($search !== '') {
 
             $query->where(function ($query) use ($search) {
 
                 $query->where('name', 'like', "%{$search}%")
                     ->orWhere('brand', 'like', "%{$search}%")
                     ->orWhere('model', 'like', "%{$search}%")
+                    ->orWhere('serial_number', 'like', "%{$search}%")
                     ->orWhere('host', 'like', "%{$search}%");
             });
         }
@@ -511,9 +788,14 @@ class Devices extends Component
         $gateways = collect();
 
         if (auth()->user()->can('create', [Device::class, $site])) {
+
             $gateways = Gateway::forSite($site->id)
                 ->orderBy('name')
-                ->get(['id', 'name', 'is_active']);
+                ->get([
+                    'id',
+                    'name',
+                    'is_active',
+                ]);
         }
 
         return view('livewire.sites.devices', [

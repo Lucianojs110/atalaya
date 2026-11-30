@@ -10,12 +10,24 @@ use Livewire\Attributes\On;
 
 class Form extends SiteDevices
 {
+    /*
+    |--------------------------------------------------------------------------
+    | Inicialización
+    |--------------------------------------------------------------------------
+    */
+
     public function mount(?Site $site = null): void
     {
         if ($site) {
             parent::mount($site);
         }
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Editar dispositivo
+    |--------------------------------------------------------------------------
+    */
 
     #[On('edit-device')]
     public function openEdit(int $deviceId): void
@@ -31,6 +43,12 @@ class Form extends SiteDevices
         parent::edit($deviceId);
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Render
+    |--------------------------------------------------------------------------
+    */
+
     public function render()
     {
         $site = null;
@@ -44,7 +62,11 @@ class Form extends SiteDevices
 
                 $gateways = Gateway::forSite($site->id)
                     ->orderBy('name')
-                    ->get(['id', 'name', 'is_active']);
+                    ->get([
+                        'id',
+                        'name',
+                        'is_active',
+                    ]);
             }
         }
 

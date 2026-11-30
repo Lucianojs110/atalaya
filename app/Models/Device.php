@@ -31,11 +31,17 @@ class Device extends Model
 
     public const CONNECTION_DIRECT = 'direct';
     public const CONNECTION_VPN = 'vpn';
+    public const CONNECTION_P2P = 'p2p';
 
     public const STATUS_UNKNOWN = 'unknown';
     public const STATUS_ONLINE = 'online';
     public const STATUS_OFFLINE = 'offline';
     public const STATUS_ERROR = 'error';
+
+    public const P2P_DISCONNECTED = 'disconnected';
+    public const P2P_CONNECTING = 'connecting';
+    public const P2P_CONNECTED = 'connected';
+    public const P2P_ERROR = 'error';
 
     protected $fillable = [
         'site_id',
@@ -56,11 +62,23 @@ class Device extends Model
         'sdk_port',
         'username',
         'password',
+
+        // P2P
+        'p2p_status',
+        'p2p_local_port',
+        'p2p_container_name',
+        'p2p_connected_at',
+        'p2p_last_checked_at',
+        'p2p_last_error',
+
+        // Capacidades
         'channels_count',
         'supports_onvif',
         'supports_events',
         'supports_playback',
         'settings',
+
+        // Estado general
         'status',
         'is_active',
         'last_seen_at',
@@ -97,6 +115,11 @@ class Device extends Model
 
             'last_seen_at' => 'datetime',
             'last_checked_at' => 'datetime',
+
+            // P2P
+            'p2p_local_port' => 'integer',
+            'p2p_connected_at' => 'datetime',
+            'p2p_last_checked_at' => 'datetime',
         ];
     }
 
@@ -180,23 +203,43 @@ class Device extends Model
     ): Builder {
         return $query->where('brand', $brand);
     }
+
+    public function scopeP2p(Builder $query): Builder
+    {
+        return $query->where(
+            'connection_type',
+            self::CONNECTION_P2P
+        );
+    }
+
+    public function scopeP2pConnected(Builder $query): Builder
+    {
+        return $query->p2p()->where(
+            'p2p_status',
+            self::P2P_CONNECTED
+        );
+    }
+
     public function scopeAccessibleBy(
         Builder $query,
         User $user
     ): Builder {
-        return $query->whereHas('site', function (Builder $query) use ($user) {
+        return $query->whereHas(
+            'site',
+            function (Builder $query) use ($user) {
 
-            $query->accessibleBy($user);
+                $query->accessibleBy($user);
 
-            if (! $user->hasRole('super_admin')) {
-                $query->active();
+                if (! $user->hasRole('super_admin')) {
+                    $query->active();
+                }
             }
-        });
+        );
     }
 
     /*
     |--------------------------------------------------------------------------
-    | Métodos
+    | Métodos generales
     |--------------------------------------------------------------------------
     */
 
@@ -220,9 +263,29 @@ class Device extends Model
         return $this->type === self::TYPE_IP_CAMERA;
     }
 
+    public function isDahua(): bool
+    {
+        return $this->brand === self::BRAND_DAHUA;
+    }
+
+    public function isHikvision(): bool
+    {
+        return $this->brand === self::BRAND_HIKVISION;
+    }
+
+    public function usesDirectConnection(): bool
+    {
+        return $this->connection_type === self::CONNECTION_DIRECT;
+    }
+
     public function usesVpn(): bool
     {
         return $this->connection_type === self::CONNECTION_VPN;
+    }
+
+    public function usesP2p(): bool
+    {
+        return $this->connection_type === self::CONNECTION_P2P;
     }
 
     public function markOnline(): void
@@ -250,6 +313,80 @@ class Device extends Model
             'status' => self::STATUS_ERROR,
             'last_checked_at' => now(),
             'last_error' => $error,
+        ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Métodos P2P
+    |--------------------------------------------------------------------------
+    */
+
+    public function supportsP2p(): bool
+    {
+        return $this->isDahua();
+    }
+
+    public function hasP2pCredentials(): bool
+    {
+        return filled($this->serial_number)
+            && filled($this->username)
+            && filled($this->password);
+    }
+
+    public function isP2pConfigured(): bool
+    {
+        return $this->usesP2p()
+            && $this->supportsP2p()
+            && $this->hasP2pCredentials();
+    }
+
+    public function isP2pConnected(): bool
+    {
+        return $this->usesP2p()
+            && $this->p2p_status === self::P2P_CONNECTED;
+    }
+
+    public function isP2pConnecting(): bool
+    {
+        return $this->usesP2p()
+            && $this->p2p_status === self::P2P_CONNECTING;
+    }
+
+    public function markP2pConnecting(): void
+    {
+        $this->update([
+            'p2p_status' => self::P2P_CONNECTING,
+            'p2p_last_checked_at' => now(),
+            'p2p_last_error' => null,
+        ]);
+    }
+
+    public function markP2pConnected(): void
+    {
+        $this->update([
+            'p2p_status' => self::P2P_CONNECTED,
+            'p2p_connected_at' => now(),
+            'p2p_last_checked_at' => now(),
+            'p2p_last_error' => null,
+        ]);
+    }
+
+    public function markP2pDisconnected(): void
+    {
+        $this->update([
+            'p2p_status' => self::P2P_DISCONNECTED,
+            'p2p_last_checked_at' => now(),
+            'p2p_last_error' => null,
+        ]);
+    }
+
+    public function markP2pError(?string $error = null): void
+    {
+        $this->update([
+            'p2p_status' => self::P2P_ERROR,
+            'p2p_last_checked_at' => now(),
+            'p2p_last_error' => $error,
         ]);
     }
 
@@ -295,7 +432,19 @@ class Device extends Model
         return match ($this->connection_type) {
             self::CONNECTION_DIRECT => 'Conexión directa',
             self::CONNECTION_VPN => 'VPN',
+            self::CONNECTION_P2P => 'P2P Cloud',
             default => 'Desconocido',
+        };
+    }
+
+    public function getP2pStatusLabelAttribute(): string
+    {
+        return match ($this->p2p_status) {
+            self::P2P_DISCONNECTED => 'Desconectado',
+            self::P2P_CONNECTING => 'Conectando',
+            self::P2P_CONNECTED => 'Conectado',
+            self::P2P_ERROR => 'Error',
+            default => 'Sin comprobar',
         };
     }
 }

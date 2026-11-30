@@ -28,10 +28,10 @@ return new class extends Migration
             $table->string('serial_number')->nullable();
             $table->string('firmware_version')->nullable();
 
-            // Conexión
+            // Conexión: direct, vpn, p2p
             $table->string('connection_type', 30)->default('direct');
 
-            $table->string('host');
+            $table->string('host')->nullable();
             $table->string('local_ip', 45)->nullable();
 
             $table->unsignedSmallInteger('rtsp_port')->default(554);
@@ -44,6 +44,23 @@ return new class extends Migration
             $table->text('username')->nullable();
             $table->text('password')->nullable();
 
+            // Conexión P2P
+            $table->string('p2p_status', 30)
+                ->default('disconnected');
+
+            $table->unsignedSmallInteger('p2p_local_port')
+                ->nullable()
+                ->unique();
+
+            $table->string('p2p_container_name')
+                ->nullable()
+                ->unique();
+
+            $table->timestamp('p2p_connected_at')->nullable();
+            $table->timestamp('p2p_last_checked_at')->nullable();
+
+            $table->text('p2p_last_error')->nullable();
+
             // Capacidades
             $table->unsignedSmallInteger('channels_count')->default(1);
 
@@ -53,7 +70,7 @@ return new class extends Migration
 
             $table->json('settings')->nullable();
 
-            // Estado
+            // Estado general del dispositivo
             $table->string('status', 30)->default('unknown');
             $table->boolean('is_active')->default(true);
 
@@ -66,9 +83,11 @@ return new class extends Migration
             $table->timestamps();
             $table->softDeletes();
 
+            // Índices
             $table->index(['site_id', 'is_active']);
             $table->index(['type', 'brand']);
             $table->index('status');
+            $table->index('p2p_status');
         });
     }
 
