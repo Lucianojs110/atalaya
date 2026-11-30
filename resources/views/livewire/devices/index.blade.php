@@ -8,9 +8,9 @@
 
             <div
                 class="flex size-10 shrink-0 items-center
-                       justify-center rounded-xl bg-blue-50
-                       text-blue-600 sm:size-14
-                       dark:bg-blue-950 dark:text-blue-400">
+                        justify-center rounded-xl bg-blue-50
+                        text-blue-600 sm:size-14
+                        dark:bg-blue-950 dark:text-blue-400">
 
                 <flux:icon.server class="size-5 sm:size-7" />
 
@@ -40,14 +40,30 @@
 
     </div>
 
+    {{-- Mensaje de confirmación --}}
+    @if (session()->has('device-success'))
+        <div
+            class="flex items-center gap-2 rounded-lg
+                    border border-green-200 bg-green-50
+                    p-3 text-sm text-green-700
+                    dark:border-green-900 dark:bg-green-950
+                    dark:text-green-400">
+
+            <flux:icon.check-circle class="size-5 shrink-0" />
+
+            {{ session('device-success') }}
+
+        </div>
+    @endif
+
     {{-- Estadísticas --}}
     <div class="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">
 
         @foreach ([['Dispositivos', $statistics['total'], 'server', 'text-blue-500'], ['En línea', $statistics['online'], 'check-circle', 'text-green-500'], ['Con problemas', $statistics['offline'], 'exclamation-circle', 'text-red-500'], ['Sin comprobar', $statistics['unknown'], 'question-mark-circle', 'text-zinc-400'], ['Inactivos', $statistics['inactive'], 'minus-circle', 'text-zinc-400']] as [$label, $count, $icon, $color])
             <div
                 class="rounded-lg border border-zinc-200
-                       bg-white p-2.5 sm:rounded-xl sm:p-4
-                       dark:border-zinc-700 dark:bg-zinc-900">
+                        bg-white p-2.5 sm:rounded-xl sm:p-4
+                        dark:border-zinc-700 dark:bg-zinc-900">
 
                 <div class="flex items-center justify-between
                             gap-2 sm:block">
@@ -114,8 +130,7 @@
             {{-- Filtros desplegables --}}
             <div x-show="filtersOpen" x-collapse x-cloak>
 
-                <div class="grid grid-cols-2 gap-2
-                            lg:grid-cols-4">
+                <div class="grid grid-cols-2 gap-2 lg:grid-cols-4">
 
                     {{-- Instalación --}}
                     <flux:select wire:model.live="filterSite">
@@ -284,10 +299,10 @@
 
                                         <div
                                             class="flex size-10 shrink-0
-                                                   items-center justify-center
-                                                   rounded-lg bg-blue-50
-                                                   text-blue-600 dark:bg-blue-950
-                                                   dark:text-blue-400">
+                                                    items-center justify-center
+                                                    rounded-lg bg-blue-50
+                                                    text-blue-600 dark:bg-blue-950
+                                                    dark:text-blue-400">
 
                                             @if ($device->isIpCamera())
                                                 <flux:icon.video-camera class="size-5" />
@@ -395,14 +410,26 @@
                                 {{-- Acciones --}}
                                 <td class="px-3 py-3 text-right">
 
-                                    @if ($device->site)
-                                        <flux:button variant="ghost" size="sm" icon="arrow-right"
-                                            :href="route('sites.show', $device->site)" wire:navigate>
+                                    <div class="flex items-center justify-end gap-1">
 
-                                            Ver instalación
+                                        {{-- Editar dispositivo --}}
+                                        @can('update', $device)
+                                            <flux:button variant="ghost" size="sm" icon="pencil-square"
+                                                wire:click="$dispatch('edit-device', { deviceId: {{ $device->id }} })">
 
-                                        </flux:button>
-                                    @endif
+                                                Editar
+
+                                            </flux:button>
+                                        @endcan
+
+                                        {{-- Ver instalación --}}
+                                        @if ($device->site)
+                                            <flux:button variant="ghost" size="sm" icon="arrow-right"
+                                                :href="route('sites.show', $device->site)" wire:navigate
+                                                title="Ver instalación" />
+                                        @endif
+
+                                    </div>
 
                                 </td>
 
@@ -428,10 +455,10 @@
                             {{-- Icono --}}
                             <div
                                 class="flex size-9 shrink-0
-                                       items-center justify-center
-                                       rounded-lg bg-blue-50
-                                       text-blue-600 dark:bg-blue-950
-                                       dark:text-blue-400">
+                                        items-center justify-center
+                                        rounded-lg bg-blue-50
+                                        text-blue-600 dark:bg-blue-950
+                                        dark:text-blue-400">
 
                                 @if ($device->isIpCamera())
                                     <flux:icon.video-camera class="size-5" />
@@ -491,11 +518,22 @@
 
                             </div>
 
-                            {{-- Acción --}}
-                            @if ($device->site)
-                                <flux:button variant="ghost" size="sm" icon="chevron-right"
-                                    :href="route('sites.show', $device->site)" wire:navigate title="Ver instalación" />
-                            @endif
+                            {{-- Acciones móvil --}}
+                            <div class="flex shrink-0 items-center gap-1">
+
+                                @can('update', $device)
+                                    <flux:button variant="ghost" size="sm" icon="pencil-square"
+                                        wire:click="$dispatch('edit-device', { deviceId: {{ $device->id }} })"
+                                        title="Editar dispositivo" />
+                                @endcan
+
+                                @if ($device->site)
+                                    <flux:button variant="ghost" size="sm" icon="chevron-right"
+                                        :href="route('sites.show', $device->site)" wire:navigate
+                                        title="Ver instalación" />
+                                @endif
+
+                            </div>
 
                         </div>
 
@@ -507,7 +545,9 @@
             {{-- Paginación --}}
             @if ($devices->hasPages())
                 <div class="mt-4">
+
                     {{ $devices->links() }}
+
                 </div>
             @endif
         @else
@@ -556,5 +596,8 @@
         @endif
 
     </div>
+
+    {{-- Formulario reutilizable de dispositivos --}}
+    @livewire('devices.form', [], key('global-device-form'))
 
 </div>

@@ -20,7 +20,7 @@ class Devices extends Component
     use WithPagination;
 
     #[Locked]
-    public int $siteId;
+    public ?int $siteId = null;
 
     #[Locked]
     public ?int $deviceId = null;
@@ -76,6 +76,8 @@ class Devices extends Component
 
     protected function getSite(): Site
     {
+        abort_if($this->siteId === null, 404);
+
         $site = Site::findOrFail($this->siteId);
 
         $this->authorize('viewAny', [Device::class, $site]);
