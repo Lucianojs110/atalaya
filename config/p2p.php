@@ -51,4 +51,12 @@ return [
 
     ],
 
+    'connection' => [
+        'timeout' => 60,
+        'health_check_interval' => 60,
+        'health_max_failures' => 3,
+        'max_retries' => 3,
+        'retry_delay' => 30,
+    ],
+
 ];

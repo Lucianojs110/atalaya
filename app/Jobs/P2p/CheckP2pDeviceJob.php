@@ -11,6 +11,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
 
 class CheckP2pDeviceJob implements ShouldQueue, ShouldBeUnique
 {
@@ -68,21 +69,82 @@ class CheckP2pDeviceJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
+        $cacheKey = "p2p:health-failures:{$device->id}";
+
+        $maxFailures = max(
+            1,
+            (int) config('p2p.connection.health_max_failures', 3)
+        );
+
         $connected = $manager->isConnected($device);
 
-        Device::query()
+        $query = Device::query()
             ->whereKey($device->id)
-            ->where('p2p_status', Device::P2P_CONNECTED)
-            ->update([
-                'p2p_status' => $connected
-                    ? Device::P2P_CONNECTED
-                    : Device::P2P_ERROR,
+            ->where('p2p_status', Device::P2P_CONNECTED);
 
+        /*
+        |--------------------------------------------------------------------------
+        | Conexión saludable
+        |--------------------------------------------------------------------------
+        */
+
+        if ($connected) {
+
+            Cache::forget($cacheKey);
+
+            $query->update([
                 'p2p_last_checked_at' => now(),
-
-                'p2p_last_error' => $connected
-                    ? null
-                    : 'El servicio RTSP local no responde.',
+                'p2p_last_error' => null,
             ]);
+
+            return;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Registrar fallo consecutivo
+        |--------------------------------------------------------------------------
+        */
+
+        $failures = (int) Cache::get($cacheKey, 0) + 1;
+
+        Cache::put(
+            $cacheKey,
+            $failures,
+            now()->addMinutes(10)
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Fallo temporal
+        |--------------------------------------------------------------------------
+        */
+
+        if ($failures < $maxFailures) {
+
+            $query->update([
+                'p2p_last_checked_at' => now(),
+                'p2p_last_error' =>
+                "Comprobación P2P fallida ({$failures}/{$maxFailures}).",
+            ]);
+
+            return;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Conexión perdida
+        |--------------------------------------------------------------------------
+        */
+
+        $query->update([
+            'p2p_status' => Device::P2P_ERROR,
+            'p2p_connected_at' => null,
+            'p2p_last_checked_at' => now(),
+            'p2p_last_error' =>
+            'El DVR no responde a las comprobaciones RTSP.',
+        ]);
+
+        Cache::forget($cacheKey);
     }
 }
