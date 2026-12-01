@@ -76,9 +76,10 @@ class DahuaP2pService implements P2pConnectorInterface
                             'Existe un contenedor P2P que todavía no está registrado en Atalaya.'
                         );
                     }
-
                     if (!$this->docker->isRunning($name)) {
                         $this->docker->start($name);
+                    } else {
+                        $this->docker->restart($name);
                     }
                 } else {
 
