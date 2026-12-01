@@ -28,12 +28,7 @@ return [
         'internal_port' => 8554,
     ],
 
-    'connection' => [
-        'timeout' => 60,
-        'health_check_interval' => 60,
-        'max_retries' => 3,
-        'retry_delay' => 30,
-    ],
+
 
     'queue' => env('P2P_QUEUE', 'p2p'),
 
