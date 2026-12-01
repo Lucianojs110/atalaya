@@ -58,7 +58,6 @@ class ReleaseP2pDeviceJob implements ShouldQueue, ShouldBeUnique
         P2pManager $manager,
         DeviceSyncService $syncService
     ): void {
-
         $device = Device::find($this->deviceId);
 
         if (! $device) {
@@ -69,15 +68,11 @@ class ReleaseP2pDeviceJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        /*
-         * Retirar las fuentes de MediaMTX.
-         */
+        if ($device->wantsP2pConnection()) {
+            return;
+        }
 
         $syncService->unregisterStreams($device);
-
-        /*
-         * Eliminar el contenedor y liberar el puerto.
-         */
 
         $manager->release($device);
     }

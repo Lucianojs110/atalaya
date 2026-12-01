@@ -15,6 +15,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
+use App\Jobs\P2p\ReleaseP2pDeviceJob;
 
 #[Layout('components.layouts.app')]
 class Index extends Component
@@ -245,6 +246,8 @@ class Index extends Component
             return;
         }
 
+        $device->requestP2pConnection();
+
         ConnectP2pDeviceJob::dispatch($device->id);
 
         session()->flash(
@@ -262,6 +265,8 @@ class Index extends Component
     public function disconnectP2p(int $deviceId): void
     {
         $device = $this->getP2pDevice($deviceId);
+
+        $device->requestP2pDisconnection();
 
         DisconnectP2pDeviceJob::dispatch($device->id);
 
@@ -284,6 +289,7 @@ class Index extends Component
         if (! $this->canStartP2p($device)) {
             return;
         }
+        $device->requestP2pConnection();
 
         RestartP2pDeviceJob::dispatch($device->id);
 
@@ -325,6 +331,39 @@ class Index extends Component
         );
     }
 
+    public function releaseP2p(int $deviceId): void
+    {
+        $device = $this->getP2pDevice($deviceId);
+
+        if ($device->isP2pConnecting()) {
+            session()->flash(
+                'device-error',
+                'Hay una conexión P2P en proceso.'
+            );
+
+            return;
+        }
+
+        if (blank($device->p2p_container_name)) {
+            session()->flash(
+                'device-error',
+                'El dispositivo no tiene un túnel P2P asignado.'
+            );
+
+            return;
+        }
+
+        $device->requestP2pDisconnection();
+
+        ReleaseP2pDeviceJob::dispatch($device->id);
+
+        session()->flash(
+            'device-success',
+            'Solicitud de liberación P2P enviada.'
+        );
+
+        $this->dispatch('devices-updated');
+    }
     /*
     |--------------------------------------------------------------------------
     | Editar dispositivo

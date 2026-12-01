@@ -58,7 +58,6 @@ class RestartP2pDeviceJob implements ShouldQueue, ShouldBeUnique
         P2pManager $manager,
         DeviceSyncService $syncService
     ): void {
-
         if (! config('p2p.enabled')) {
             return;
         }
@@ -73,17 +72,17 @@ class RestartP2pDeviceJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        /*
-         * Reiniciar túnel.
-         */
+        if (! $device->shouldMaintainP2pConnection()) {
+            return;
+        }
 
         $manager->restart($device);
 
         $device->refresh();
 
-        /*
-         * Sincronizar cámaras y streams.
-         */
+        if (! $device->shouldMaintainP2pConnection()) {
+            return;
+        }
 
         $syncService->sync($device);
     }

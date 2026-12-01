@@ -652,6 +652,10 @@ class Devices extends Component
                 $device->p2p_last_checked_at = null;
             }
 
+            if ($connectionChanged || ! $device->is_active) {
+                $device->p2p_desired_connected = false;
+            }
+
             $device->save();
 
             $message = 'Dispositivo actualizado correctamente.';
@@ -829,6 +833,8 @@ class Devices extends Component
             return;
         }
 
+        $device->requestP2pConnection();
+
         ConnectP2pDeviceJob::dispatch($device->id);
 
         session()->flash(
@@ -848,6 +854,8 @@ class Devices extends Component
     public function disconnectP2p(int $deviceId): void
     {
         $device = $this->getP2pDevice($deviceId);
+
+        $device->requestP2pDisconnection();
 
         DisconnectP2pDeviceJob::dispatch($device->id);
 
@@ -908,6 +916,8 @@ class Devices extends Component
 
             return;
         }
+
+        $device->requestP2pConnection();
 
         RestartP2pDeviceJob::dispatch($device->id);
 
@@ -1052,6 +1062,8 @@ class Devices extends Component
 
             return;
         }
+
+        $device->requestP2pDisconnection();
 
         ReleaseP2pDeviceJob::dispatch($device->id);
 

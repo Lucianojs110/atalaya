@@ -59,7 +59,6 @@ class ConnectP2pDeviceJob implements ShouldQueue, ShouldBeUnique
         P2pManager $manager,
         DeviceSyncService $syncService
     ): void {
-
         if (! config('p2p.enabled')) {
             return;
         }
@@ -74,9 +73,9 @@ class ConnectP2pDeviceJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        /*
-         * Conectar túnel P2P.
-         */
+        if (! $device->shouldMaintainP2pConnection()) {
+            return;
+        }
 
         if (
             ! $device->isP2pConnected()
@@ -87,9 +86,9 @@ class ConnectP2pDeviceJob implements ShouldQueue, ShouldBeUnique
 
         $device->refresh();
 
-        /*
-         * Generar cámaras y registrar streams.
-         */
+        if (! $device->shouldMaintainP2pConnection()) {
+            return;
+        }
 
         $syncService->sync($device);
     }
@@ -98,6 +97,7 @@ class ConnectP2pDeviceJob implements ShouldQueue, ShouldBeUnique
     {
         Device::query()
             ->whereKey($this->deviceId)
+            ->where('p2p_desired_connected', true)
             ->where('p2p_status', Device::P2P_CONNECTING)
             ->update([
                 'p2p_status' => Device::P2P_ERROR,

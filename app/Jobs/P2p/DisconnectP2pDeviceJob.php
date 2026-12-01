@@ -58,7 +58,6 @@ class DisconnectP2pDeviceJob implements ShouldQueue, ShouldBeUnique
         P2pManager $manager,
         DeviceSyncService $syncService
     ): void {
-
         $device = Device::find($this->deviceId);
 
         if (! $device) {
@@ -69,16 +68,13 @@ class DisconnectP2pDeviceJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        /*
-         * Detener el túnel P2P, incluso si falla
-         * la eliminación de streams.
-         */
+        if ($device->wantsP2pConnection()) {
+            return;
+        }
 
         try {
-
             $syncService->unregisterStreams($device);
         } finally {
-
             $manager->disconnect($device);
         }
     }
