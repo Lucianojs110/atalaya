@@ -425,7 +425,7 @@
                                                         rounded-lg bg-zinc-100
                                                         dark:bg-zinc-800">
 
-                                                <flux:icon.video class="size-5 text-zinc-500" />
+                                                <flux:icon.server class="size-5 text-zinc-500" />
 
                                             </div>
 
