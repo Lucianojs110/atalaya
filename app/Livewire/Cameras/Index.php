@@ -5,7 +5,7 @@ namespace App\Livewire\Cameras;
 use App\Models\Camera;
 use App\Models\CameraStream;
 use App\Models\Site;
-use App\Services\CameraStreamService;
+use App\Services\Cameras\CameraStreamService;
 use Livewire\Component;
 use Livewire\Attributes\Layout;
 use Throwable;
