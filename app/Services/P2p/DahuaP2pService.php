@@ -56,6 +56,7 @@ class DahuaP2pService implements P2pConnectorInterface
 
                 $device->forceFill([
                     'p2p_status' => Device::P2P_CONNECTING,
+                    'p2p_connected_at' => null,
                     'p2p_last_error' => null,
                     'p2p_last_checked_at' => now(),
                 ])->save();
@@ -76,6 +77,7 @@ class DahuaP2pService implements P2pConnectorInterface
                             'Existe un contenedor P2P que todavía no está registrado en Atalaya.'
                         );
                     }
+
                     if (!$this->docker->isRunning($name)) {
                         $this->docker->start($name);
                     } else {
@@ -126,26 +128,49 @@ class DahuaP2pService implements P2pConnectorInterface
 
                 $this->waitForTunnel($name);
 
+                /*
+                |--------------------------------------------------------------------------
+                | Verificar respuesta del DVR remoto
+                |--------------------------------------------------------------------------
+                */
+
+                if (!$this->isRemoteRtspReachable(
+                    (int) $device->p2p_local_port
+                )) {
+                    throw new RuntimeException(
+                        'El túnel P2P se inició, pero el DVR no responde mediante RTSP.'
+                    );
+                }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Conexión establecida
+                |--------------------------------------------------------------------------
+                */
+
                 $device->forceFill([
                     'p2p_status' => Device::P2P_CONNECTED,
                     'p2p_connected_at' => now(),
                     'p2p_last_checked_at' => now(),
                     'p2p_last_error' => null,
                 ])->save();
+
+                $this->clearHealthFailures($device);
             } catch (Throwable $exception) {
+
+                $message = $this->safeError(
+                    $exception,
+                    $device
+                );
 
                 $device->forceFill([
                     'p2p_status' => Device::P2P_ERROR,
+                    'p2p_connected_at' => null,
                     'p2p_last_checked_at' => now(),
-                    'p2p_last_error' => $this->safeError(
-                        $exception,
-                        $device
-                    ),
+                    'p2p_last_error' => $message,
                 ])->save();
 
-                throw new RuntimeException(
-                    $this->safeError($exception, $device)
-                );
+                throw new RuntimeException($message);
             }
         });
     }
@@ -194,20 +219,22 @@ class DahuaP2pService implements P2pConnectorInterface
                     'p2p_last_checked_at' => now(),
                     'p2p_last_error' => null,
                 ])->save();
+
+                $this->clearHealthFailures($device);
             } catch (Throwable $exception) {
+
+                $message = $this->safeError(
+                    $exception,
+                    $device
+                );
 
                 $device->forceFill([
                     'p2p_status' => Device::P2P_ERROR,
                     'p2p_last_checked_at' => now(),
-                    'p2p_last_error' => $this->safeError(
-                        $exception,
-                        $device
-                    ),
+                    'p2p_last_error' => $message,
                 ])->save();
 
-                throw new RuntimeException(
-                    $this->safeError($exception, $device)
-                );
+                throw new RuntimeException($message);
             }
         });
     }
@@ -227,6 +254,12 @@ class DahuaP2pService implements P2pConnectorInterface
 
         $this->connect($device->refresh());
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Liberar recursos P2P
+    |--------------------------------------------------------------------------
+    */
 
     public function release(Device $device): void
     {
@@ -269,9 +302,9 @@ class DahuaP2pService implements P2pConnectorInterface
                 }
 
                 /*
-             * Liberar los recursos solamente después
-             * de eliminar correctamente el contenedor.
-             */
+                 * Liberar los recursos solamente después
+                 * de eliminar correctamente el contenedor.
+                 */
 
                 $device->forceFill([
                     'p2p_status' => Device::P2P_DISCONNECTED,
@@ -285,6 +318,8 @@ class DahuaP2pService implements P2pConnectorInterface
                     'last_checked_at' => null,
                     'last_error' => null,
                 ])->save();
+
+                $this->clearHealthFailures($device);
             } catch (Throwable $exception) {
 
                 $device->forceFill([
@@ -313,6 +348,10 @@ class DahuaP2pService implements P2pConnectorInterface
             return false;
         }
 
+        if (!$device->is_active) {
+            return false;
+        }
+
         if (!$device->p2p_local_port) {
             return false;
         }
@@ -336,11 +375,11 @@ class DahuaP2pService implements P2pConnectorInterface
                 return false;
             }
 
-            return $this->isRtspPortReachable(
-                $device->p2p_local_port
+            return $this->isRemoteRtspReachable(
+                (int) $device->p2p_local_port
             );
         } catch (Throwable) {
-            return false;p2p.php
+            return false;
         }
     }
 
@@ -412,9 +451,9 @@ class DahuaP2pService implements P2pConnectorInterface
 
     protected function waitForTunnel(string $name): void
     {
-        $timeout = (int) config(
-            'p2p.connection.timeout',
-            60
+        $timeout = max(
+            1,
+            (int) config('p2p.connection.timeout', 60)
         );
 
         $deadline = microtime(true) + $timeout;
@@ -435,12 +474,25 @@ class DahuaP2pService implements P2pConnectorInterface
 
     /*
     |--------------------------------------------------------------------------
-    | Comprobar puerto RTSP
+    | Comprobar conectividad RTSP remota
     |--------------------------------------------------------------------------
+    |
+    | Envía una solicitud OPTIONS a través del puente P2P.
+    |
+    | Una respuesta 200 o 401 confirma que el DVR remoto
+    | está respondiendo.
+    |
+    | No solicita video, no utiliza FFmpeg y no transmite
+    | credenciales.
+    |
     */
 
-    protected function isRtspPortReachable(int $port): bool
+    protected function isRemoteRtspReachable(int $port): bool
     {
+        if ($port < 1 || $port > 65535) {
+            return false;
+        }
+
         $host = config(
             'p2p.rtsp_host',
             '127.0.0.1'
@@ -457,9 +509,48 @@ class DahuaP2pService implements P2pConnectorInterface
             return false;
         }
 
-        fclose($socket);
+        try {
 
-        return true;
+            stream_set_timeout($socket, 15);
+
+            $request =
+                "OPTIONS rtsp://{$host}:{$port}/cam/realmonitor?channel=1&subtype=1 RTSP/1.0\r\n"
+                . "CSeq: 1\r\n"
+                . "\r\n";
+
+            $written = @fwrite($socket, $request);
+
+            if ($written !== strlen($request)) {
+                return false;
+            }
+
+            $response = @fgets($socket, 1024);
+
+            if ($response === false) {
+                return false;
+            }
+
+            return preg_match(
+                '/^RTSP\/1\.0\s+(200|401)\b/',
+                trim($response)
+            ) === 1;
+        } finally {
+
+            fclose($socket);
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Limpiar contador de fallos
+    |--------------------------------------------------------------------------
+    */
+
+    protected function clearHealthFailures(Device $device): void
+    {
+        Cache::forget(
+            "p2p:health-failures:{$device->id}"
+        );
     }
 
     /*
