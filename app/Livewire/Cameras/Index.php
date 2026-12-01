@@ -3,9 +3,12 @@
 namespace App\Livewire\Cameras;
 
 use App\Models\Camera;
+use App\Models\CameraStream;
 use App\Models\Site;
+use App\Services\CameraStreamService;
 use Livewire\Component;
 use Livewire\Attributes\Layout;
+use Throwable;
 
 #[Layout('components.layouts.app')]
 class Index extends Component
@@ -17,6 +20,8 @@ class Index extends Component
     public array $selectedCameras = [];
 
     public array $qualities = [];
+
+    public ?string $monitorError = null;
 
     protected function availableCameras()
     {
@@ -54,8 +59,7 @@ class Index extends Component
 
     public function updatedSiteId(): void
     {
-        $this->selectedCameras = [];
-        $this->qualities = [];
+        $this->clearMonitor();
     }
 
     public function setGridSize(int $size): void
@@ -67,21 +71,96 @@ class Index extends Component
         $this->gridSize = $size;
 
         $this->selectedCameras = array_slice(
-            $this->selectedCameras,
+            array_values($this->selectedCameras),
             0,
-            $size,
-            true
+            $size
         );
+
+        $this->qualities = array_intersect_key(
+            $this->qualities,
+            array_flip($this->selectedCameras)
+        );
+    }
+
+    protected function resolveStream(
+        Camera $camera,
+        string $quality
+    ): ?CameraStream {
+        if ($quality === 'main') {
+            return $camera->mainStream?->is_active
+                ? $camera->mainStream
+                : null;
+        }
+
+        if ($camera->subStream?->is_active) {
+            return $camera->subStream;
+        }
+
+        return $camera->mainStream?->is_active
+            ? $camera->mainStream
+            : null;
+    }
+
+    protected function prepareStream(
+        Camera $camera,
+        string $quality
+    ): bool {
+        $this->monitorError = null;
+
+        $camera->loadMissing([
+            'device.cloudAccount',
+            'mainStream',
+            'subStream',
+        ]);
+
+        $stream = $this->resolveStream(
+            $camera,
+            $quality
+        );
+
+        if (!$stream) {
+            $this->monitorError =
+                "La cámara {$camera->name} no tiene un stream disponible.";
+
+            return false;
+        }
+
+        try {
+
+            $service = app(CameraStreamService::class);
+
+            if (!$service->startLive($stream)) {
+                $this->monitorError =
+                    "No se pudo iniciar la transmisión de {$camera->name}.";
+
+                return false;
+            }
+
+            return true;
+        } catch (Throwable $exception) {
+
+            $this->monitorError =
+                "Error al iniciar la transmisión de {$camera->name}.";
+
+            return false;
+        }
     }
 
     public function selectCamera(int $cameraId): void
     {
+        $this->monitorError = null;
+
         if (!$this->siteId) {
             return;
         }
 
         $camera = $this->availableCameras()
             ->forSite($this->siteId)
+            ->with([
+                'device.cloudAccount',
+                'mainStream',
+                'subStream',
+            ])
             ->findOrFail($cameraId);
 
         if (in_array($camera->id, $this->selectedCameras)) {
@@ -90,20 +169,33 @@ class Index extends Component
 
         for ($slot = 0; $slot < $this->gridSize; $slot++) {
 
-            if (!isset($this->selectedCameras[$slot])) {
+            if (isset($this->selectedCameras[$slot])) {
+                continue;
+            }
 
-                $this->selectedCameras[$slot] = $camera->id;
+            $quality = $this->gridSize === 1
+                ? 'main'
+                : 'sub';
 
-                $this->qualities[$camera->id] =
-                    $this->gridSize === 1 ? 'main' : 'sub';
-
+            if (!$this->prepareStream($camera, $quality)) {
                 return;
             }
+
+            $this->selectedCameras[$slot] = $camera->id;
+
+            $this->qualities[$camera->id] = $quality;
+
+            return;
         }
+
+        $this->monitorError =
+            'No hay espacios disponibles en el monitor.';
     }
 
     public function removeCamera(int $slot): void
     {
+        $this->monitorError = null;
+
         if (!isset($this->selectedCameras[$slot])) {
             return;
         }
@@ -116,20 +208,45 @@ class Index extends Component
 
     public function toggleQuality(int $cameraId): void
     {
+        $this->monitorError = null;
+
+        if (!$this->siteId) {
+            return;
+        }
+
         if (!in_array($cameraId, $this->selectedCameras)) {
             return;
         }
 
+        $camera = $this->availableCameras()
+            ->forSite($this->siteId)
+            ->with([
+                'device.cloudAccount',
+                'mainStream',
+                'subStream',
+            ])
+            ->findOrFail($cameraId);
+
         $current = $this->qualities[$cameraId] ?? 'sub';
 
-        $this->qualities[$cameraId] =
-            $current === 'main' ? 'sub' : 'main';
+        $quality = $current === 'main'
+            ? 'sub'
+            : 'main';
+
+        if (!$this->prepareStream($camera, $quality)) {
+            return;
+        }
+
+        $this->qualities[$cameraId] = $quality;
     }
 
     public function clearMonitor(): void
     {
         $this->selectedCameras = [];
+
         $this->qualities = [];
+
+        $this->monitorError = null;
     }
 
     public function render()

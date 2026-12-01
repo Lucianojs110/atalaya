@@ -1,5 +1,18 @@
 <div class="space-y-5">
 
+    @if ($monitorError)
+        <div
+            class="flex items-center gap-3 rounded-lg
+                border border-red-500/30 bg-red-500/10
+                p-3 text-sm text-red-500">
+
+            <flux:icon.exclamation-triangle class="size-5 shrink-0" />
+
+            <span>{{ $monitorError }}</span>
+
+        </div>
+    @endif
+
     {{-- Cabecera --}}
     <div class="flex flex-wrap items-center justify-between gap-4">
 
@@ -136,14 +149,26 @@
                                 @endphp
 
                                 <button type="button" wire:key="available-camera-{{ $camera->id }}"
-                                    wire:click="selectCamera({{ $camera->id }})" @disabled($selected)
+                                    wire:click="selectCamera({{ $camera->id }})" wire:loading.attr="disabled"
+                                    wire:target="selectCamera" @disabled($selected)
                                     @class([
                                         'flex w-full items-center gap-2 rounded-lg p-2 text-left text-sm transition',
                                         'bg-blue-500/15 text-blue-400' => $selected,
                                         'hover:bg-zinc-100 dark:hover:bg-zinc-800' => !$selected,
+                                        'disabled:cursor-wait' => !$selected,
                                     ])>
 
-                                    <flux:icon.video-camera class="size-4 shrink-0" />
+                                    <span wire:loading.remove wire:target="selectCamera({{ $camera->id }})">
+
+                                        <flux:icon.video-camera class="size-4 shrink-0" />
+
+                                    </span>
+
+                                    <span wire:loading wire:target="selectCamera({{ $camera->id }})">
+
+                                        <flux:icon.arrow-path class="size-4 shrink-0 animate-spin text-blue-400" />
+
+                                    </span>
 
                                     <span class="flex-1 truncate">
                                         {{ $camera->name }}
@@ -241,9 +266,10 @@
                         $stream = $camera
                             ? ($quality === 'main'
                                 ? $camera->mainStream
-                                : $camera->subStream ?? $camera->mainStream)
+                                : ($camera->subStream?->is_active
+                                    ? $camera->subStream
+                                    : $camera->mainStream))
                             : null;
-
                     @endphp
 
                     <div data-camera-player
@@ -263,11 +289,23 @@
                                 <div class="flex shrink-0 items-center gap-2">
 
                                     <button type="button" wire:click="toggleQuality({{ $camera->id }})"
-                                        class="rounded bg-zinc-800 px-2 py-1
-                                               text-[10px] font-semibold
-                                               text-blue-400 hover:bg-zinc-700">
+                                        wire:loading.attr="disabled" wire:target="toggleQuality"
+                                        class="flex items-center justify-center gap-1 rounded
+           bg-zinc-800 px-2 py-1 text-[10px] font-semibold
+           text-blue-400 hover:bg-zinc-700
+           disabled:cursor-wait disabled:opacity-50">
 
-                                        {{ $stream?->type === 'main' ? 'HD' : 'SD' }}
+                                        <span wire:loading.remove wire:target="toggleQuality({{ $camera->id }})">
+
+                                            {{ $stream?->type === 'main' ? 'HD' : 'SD' }}
+
+                                        </span>
+
+                                        <span wire:loading wire:target="toggleQuality({{ $camera->id }})">
+
+                                            <flux:icon.arrow-path class="size-3 animate-spin" />
+
+                                        </span>
 
                                     </button>
 
