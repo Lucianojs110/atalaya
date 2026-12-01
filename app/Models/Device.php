@@ -46,6 +46,7 @@ class Device extends Model
     protected $fillable = [
         'site_id',
         'gateway_id',
+        'cloud_account_id',
         'name',
         'type',
         'brand',
@@ -143,6 +144,11 @@ class Device extends Model
         return $this->belongsTo(Gateway::class);
     }
 
+    public function cloudAccount(): BelongsTo
+    {
+        return $this->belongsTo(CloudAccount::class);
+    }
+
     public function cameras(): HasMany
     {
         return $this->hasMany(Camera::class);
@@ -214,6 +220,16 @@ class Device extends Model
             'connection_type',
             self::CONNECTION_P2P
         );
+    }
+
+    public function scopeHikConnect(Builder $query): Builder
+    {
+        return $query
+            ->where('connection_type', self::CONNECTION_P2P)
+            ->where('brand', self::BRAND_HIKVISION)
+            ->whereHas('cloudAccount', function (Builder $query) {
+                $query->hikConnect()->active();
+            });
     }
 
     public function scopeP2pConnected(Builder $query): Builder
@@ -291,7 +307,27 @@ class Device extends Model
     {
         return $this->connection_type === self::CONNECTION_P2P;
     }
+    public function usesHikConnect(): bool
+    {
+        return $this->usesP2p()
+            && $this->isHikvision()
+            && $this->cloud_account_id !== null;
+    }
 
+    public function usesDahuaP2p(): bool
+    {
+        return $this->usesP2p()
+            && $this->isDahua();
+    }
+
+    public function isHikConnectConfigured(): bool
+    {
+        return $this->usesHikConnect()
+            && filled($this->serial_number)
+            && $this->cloudAccount?->is_active
+            && $this->cloudAccount?->isHikConnect()
+            && $this->cloudAccount?->hasCredentials();
+    }
     public function markOnline(): void
     {
         $this->update([

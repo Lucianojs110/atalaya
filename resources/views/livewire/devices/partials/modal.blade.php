@@ -2,9 +2,17 @@
 
     <form wire:submit="save" class="space-y-5">
 
-        {{-- Cabecera --}}
-        <div>
+        @php
+            $isHikConnect = $brand === 'hikvision' && $connectionType === 'p2p';
 
+            $isDahuaP2p = $brand === 'dahua' && $connectionType === 'p2p';
+
+            $editingHikConnect = $deviceId && $isHikConnect;
+        @endphp
+
+        {{-- CABECERA --}}
+
+        <div>
             <flux:heading size="lg">
                 {{ $deviceId ? 'Editar dispositivo' : 'Agregar dispositivo' }}
             </flux:heading>
@@ -12,12 +20,12 @@
             <flux:subheading>
                 Configurá los datos del equipo y su conexión.
             </flux:subheading>
-
         </div>
 
         <flux:separator />
 
-        {{-- Información general --}}
+        {{-- INFORMACIÓN GENERAL --}}
+
         <div class="space-y-4">
 
             <flux:heading>
@@ -28,7 +36,7 @@
 
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
-                <flux:select label="Tipo de dispositivo" wire:model.live="type">
+                <flux:select label="Tipo de dispositivo" wire:model.live="type" :disabled="$editingHikConnect">
 
                     <flux:select.option value="ip_camera">
                         Cámara IP
@@ -44,7 +52,7 @@
 
                 </flux:select>
 
-                <flux:select label="Fabricante" wire:model.live="brand">
+                <flux:select label="Fabricante" wire:model.live="brand" :disabled="$editingHikConnect">
 
                     <flux:select.option value="hikvision">
                         Hikvision
@@ -67,7 +75,7 @@
                 <flux:input label="Modelo" placeholder="Opcional" wire:model="model" />
 
                 <flux:input type="number" label="Cantidad de canales" min="1" max="256"
-                    wire:model="channelsCount" :disabled="$type === 'ip_camera'" />
+                    wire:model="channelsCount" :disabled="$type === 'ip_camera' || $isHikConnect" />
 
             </div>
 
@@ -79,14 +87,15 @@
 
         <flux:separator />
 
-        {{-- Configuración de conexión --}}
+        {{-- CONFIGURACIÓN DE CONEXIÓN --}}
+
         <div class="space-y-4">
 
             <flux:heading>
                 Configuración de conexión
             </flux:heading>
 
-            <flux:select label="Tipo de conexión" wire:model.live="connectionType">
+            <flux:select label="Tipo de conexión" wire:model.live="connectionType" :disabled="$editingHikConnect">
 
                 <flux:select.option value="vpn">
                     VPN
@@ -96,7 +105,7 @@
                     Conexión directa
                 </flux:select.option>
 
-                @if ($brand === 'dahua')
+                @if ($brand === 'dahua' || ($brand === 'hikvision' && auth()->user()->isSuperAdmin()))
                     <flux:select.option value="p2p">
                         P2P Cloud
                     </flux:select.option>
@@ -104,9 +113,424 @@
 
             </flux:select>
 
-            {{-- Conexión P2P --}}
-            @if ($connectionType === 'p2p')
+            {{-- HIK-CONNECT --}}
 
+            @if ($isHikConnect)
+
+                <div class="space-y-4">
+
+                    {{-- INFORMACIÓN --}}
+
+                    <div
+                        class="flex items-start gap-3 rounded-lg
+                                border border-blue-200 bg-blue-50 p-3
+                                dark:border-blue-900 dark:bg-blue-950/50">
+
+                        <flux:icon.cloud class="mt-0.5 size-5 shrink-0 text-blue-500" />
+
+                        <div class="space-y-1">
+
+                            <div
+                                class="text-sm font-medium
+                                        text-blue-700 dark:text-blue-400">
+
+                                Conexión Hik-Connect
+
+                            </div>
+
+                            <div
+                                class="text-xs text-blue-600
+                                        dark:text-blue-300">
+
+                                Importá dispositivos desde tu cuenta
+                                Hik-Connect sin configurar una dirección
+                                IP pública ni abrir puertos en el router.
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    {{-- EDICIÓN DE EQUIPO EXISTENTE --}}
+
+                    @if ($deviceId)
+
+                        <div
+                            class="rounded-lg border border-zinc-200
+                                    bg-zinc-50 p-4
+                                    dark:border-zinc-700 dark:bg-zinc-800/50">
+
+                            <div class="space-y-3">
+
+                                <div>
+                                    <flux:text class="text-xs">
+                                        Cuenta Hik-Connect
+                                    </flux:text>
+
+                                    <div class="text-sm font-medium">
+                                        {{ $this->cloudAccounts->firstWhere('id', $cloudAccountId)?->name ?? 'Cuenta vinculada' }}
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <flux:text class="text-xs">
+                                        Número de serie
+                                    </flux:text>
+
+                                    <div class="font-mono text-sm">
+                                        {{ $serialNumber }}
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <flux:text class="text-xs">
+                                        Canales
+                                    </flux:text>
+
+                                    <div class="text-sm font-medium">
+                                        {{ $channelsCount }}
+                                    </div>
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                        {{-- IMPORTAR NUEVO EQUIPO --}}
+                    @else
+                        <div
+                            class="space-y-4 rounded-xl
+                                    border border-zinc-200 p-4
+                                    dark:border-zinc-700">
+
+                            {{-- SELECCIÓN DE CUENTA --}}
+
+                            <div
+                                class="flex flex-wrap items-center
+                                        justify-between gap-2">
+
+                                <flux:heading>
+                                    Cuenta Hik-Connect
+                                </flux:heading>
+
+                                <flux:button type="button" size="sm" variant="ghost"
+                                    :icon="$newCloudAccount ? 'arrow-left' : 'plus'" wire:click="toggleNewCloudAccount">
+
+                                    {{ $newCloudAccount ? 'Usar cuenta existente' : 'Nueva cuenta' }}
+
+                                </flux:button>
+
+                            </div>
+
+                            @if ($newCloudAccount)
+
+                                <flux:input label="Nombre de la cuenta" placeholder="Ej. Cuenta principal"
+                                    wire:model="cloudAccountName" />
+
+                                <flux:input label="Usuario Hik-Connect" placeholder="Correo o usuario"
+                                    autocomplete="off" wire:model="cloudUsername" />
+
+                                <flux:input type="password" label="Contraseña Hik-Connect" autocomplete="new-password"
+                                    wire:model="cloudPassword" viewable />
+
+                                <flux:text class="text-xs">
+
+                                    La cuenta se guardará después de
+                                    verificar sus credenciales y podrá
+                                    reutilizarse para otros dispositivos.
+
+                                </flux:text>
+                            @else
+                                <flux:select label="Seleccionar cuenta" wire:model.live="cloudAccountId">
+
+                                    <flux:select.option value="">
+                                        Seleccionar cuenta Hik-Connect
+                                    </flux:select.option>
+
+                                    @foreach ($this->cloudAccounts as $account)
+                                        <flux:select.option value="{{ $account->id }}">
+
+                                            {{ $account->name }}
+
+                                        </flux:select.option>
+                                    @endforeach
+
+                                </flux:select>
+
+                                @if ($this->cloudAccounts->isEmpty())
+                                    <flux:text class="text-xs">
+                                        Todavía no hay cuentas Hik-Connect
+                                        registradas. Agregá una nueva.
+                                    </flux:text>
+                                @endif
+
+                            @endif
+
+                            @if ($newCloudAccount)
+                                <flux:error name="cloudAccountId" />
+                            @endif
+
+                            {{-- CONSULTAR DISPOSITIVOS --}}
+
+                            <flux:button type="button" variant="primary" icon="magnifying-glass" class="w-full"
+                                wire:click="loadCloudDevices" wire:loading.attr="disabled"
+                                wire:target="loadCloudDevices" :disabled="!$newCloudAccount && !$cloudAccountId">
+
+                                <span wire:loading.remove wire:target="loadCloudDevices">
+
+                                    Consultar dispositivos
+
+                                </span>
+
+                                <span wire:loading wire:target="loadCloudDevices">
+
+                                    Consultando Hik-Connect...
+
+                                </span>
+
+                            </flux:button>
+
+                            {{-- DISPOSITIVOS ENCONTRADOS --}}
+
+                            @if (count($cloudDevices) > 0)
+
+                                <flux:separator />
+
+                                <div class="flex items-center gap-2">
+
+                                    <flux:icon.check-circle class="size-5 text-green-500" />
+
+                                    <span
+                                        class="text-sm font-medium
+                                                 text-green-600
+                                                 dark:text-green-400">
+
+                                        {{ count($cloudDevices) }}
+                                        dispositivos encontrados
+
+                                    </span>
+
+                                </div>
+
+                                <flux:select label="Seleccionar dispositivo" wire:model.live="serialNumber">
+
+                                    <flux:select.option value="">
+                                        Seleccionar dispositivo
+                                    </flux:select.option>
+
+                                    @foreach ($cloudDevices as $cloudDevice)
+                                        <flux:select.option value="{{ $cloudDevice['serial'] }}">
+
+                                            {{ $cloudDevice['name'] ?: $cloudDevice['serial'] }}
+
+                                            ({{ $cloudDevice['channels_count'] ?? count($cloudDevice['channels'] ?? []) }}
+                                            canales)
+                                        </flux:select.option>
+                                    @endforeach
+
+                                </flux:select>
+
+                                @if ($serialNumber)
+                                    <div
+                                        class="flex flex-wrap items-center
+                                                justify-between gap-2
+                                                rounded-lg bg-zinc-100 p-3
+                                                dark:bg-zinc-800">
+
+                                        <flux:text class="text-xs">
+                                            Número de serie
+                                        </flux:text>
+
+                                        <span class="font-mono text-sm">
+                                            {{ $serialNumber }}
+                                        </span>
+
+                                    </div>
+                                @endif
+
+                            @endif
+
+                            {{-- CANALES DISPONIBLES --}}
+
+                            @if (count($cloudChannels) > 0)
+
+                                <flux:separator />
+
+                                <div
+                                    class="flex flex-wrap items-center
+                                            justify-between gap-2">
+
+                                    <div>
+
+                                        <flux:heading>
+                                            Cámaras disponibles
+                                        </flux:heading>
+
+                                        <flux:text class="text-xs">
+
+                                            {{ count($selectedChannels) }}
+                                            de {{ count($cloudChannels) }}
+                                            seleccionadas
+
+                                        </flux:text>
+
+                                    </div>
+
+                                    <div class="flex items-center gap-1">
+
+                                        <flux:button type="button" size="xs" variant="ghost"
+                                            wire:click="selectAllCloudChannels">
+
+                                            Todas
+
+                                        </flux:button>
+
+                                        <flux:button type="button" size="xs" variant="ghost"
+                                            wire:click="clearCloudChannels">
+
+                                            Ninguna
+
+                                        </flux:button>
+
+                                    </div>
+
+                                </div>
+
+                                <div
+                                    class="max-h-64 space-y-2
+                                            overflow-y-auto pr-1">
+
+                                    @foreach ($cloudChannels as $channel)
+                                        <label wire:key="hik-channel-{{ $serialNumber }}-{{ $channel['channel'] }}"
+                                            class="flex cursor-pointer items-center
+                                                   gap-3 rounded-lg border
+                                                   border-zinc-200 p-3
+                                                   transition hover:bg-zinc-50
+                                                   dark:border-zinc-700
+                                                   dark:hover:bg-zinc-800">
+
+                                            <input type="checkbox" wire:model.live="selectedChannels"
+                                                value="{{ $channel['channel'] }}"
+                                                class="size-4 rounded
+                                                       border-zinc-300
+                                                       text-blue-600
+                                                       focus:ring-blue-500
+                                                       dark:border-zinc-600
+                                                       dark:bg-zinc-800" />
+
+                                            <div
+                                                class="flex size-9 shrink-0
+                                                        items-center justify-center
+                                                        rounded-lg bg-zinc-100
+                                                        dark:bg-zinc-800">
+
+                                                <flux:icon.video class="size-5 text-zinc-500" />
+
+                                            </div>
+
+                                            <div class="min-w-0 flex-1">
+
+                                                <div
+                                                    class="truncate
+                                                            text-sm font-medium">
+
+                                                    {{ $channel['name'] ?: 'Canal ' . $channel['channel'] }}
+
+                                                </div>
+
+                                                <flux:text class="text-xs">
+
+                                                    Canal {{ $channel['channel'] }}
+
+                                                </flux:text>
+
+                                            </div>
+
+                                            <flux:badge size="sm" color="zinc">
+                                                CH {{ $channel['channel'] }}
+                                            </flux:badge>
+
+                                        </label>
+                                    @endforeach
+
+                                </div>
+
+                                <flux:error name="selectedChannels" />
+                                <flux:error name="selectedChannels.*" />
+
+                                {{-- RESUMEN DE IMPORTACIÓN --}}
+
+                                <div
+                                    class="rounded-lg border
+                                            border-zinc-200 bg-zinc-50 p-3
+                                            dark:border-zinc-700
+                                            dark:bg-zinc-800/50">
+
+                                    <div
+                                        class="grid grid-cols-3
+                                                divide-x divide-zinc-200
+                                                text-center
+                                                dark:divide-zinc-700">
+
+                                        <div class="px-2">
+
+                                            <div class="text-lg font-semibold">
+                                                1
+                                            </div>
+
+                                            <flux:text class="text-xs">
+                                                Dispositivo
+                                            </flux:text>
+
+                                        </div>
+
+                                        <div class="px-2">
+
+                                            <div class="text-lg font-semibold">
+                                                {{ count($selectedChannels) }}
+                                            </div>
+
+                                            <flux:text class="text-xs">
+                                                Cámaras
+                                            </flux:text>
+
+                                        </div>
+
+                                        <div class="px-2">
+
+                                            <div class="text-lg font-semibold">
+                                                {{ count($selectedChannels) * 2 }}
+                                            </div>
+
+                                            <flux:text class="text-xs">
+                                                Streams
+                                            </flux:text>
+
+                                        </div>
+
+                                    </div>
+
+                                </div>
+
+                                <flux:text class="text-xs">
+
+                                    Se creará un stream principal para
+                                    grabación y uno secundario para
+                                    visualización en vivo por cada cámara.
+
+                                </flux:text>
+
+                            @endif
+
+                        </div>
+
+                    @endif
+
+                </div>
+
+                {{-- DAHUA P2P --}}
+            @elseif ($isDahuaP2p)
                 <div class="space-y-4">
 
                     <div
@@ -177,8 +601,9 @@
                     </div>
 
                 </div>
+
+                {{-- VPN Y CONEXIÓN DIRECTA --}}
             @else
-                {{-- Configuración VPN --}}
                 @if ($connectionType === 'vpn')
 
                     <flux:select label="Gateway" wire:model="gatewayId">
@@ -210,7 +635,6 @@
 
                 @endif
 
-                {{-- Dirección y puertos --}}
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
                     <flux:input label="Host / Dirección IP" placeholder="192.168.1.2" wire:model="host" required />
@@ -229,59 +653,70 @@
 
         </div>
 
-        <flux:separator />
+        {{-- CREDENCIALES LOCALES --}}
 
-        {{-- Credenciales --}}
-        <div class="space-y-4">
+        @if (!$isHikConnect)
 
-            <flux:heading>
-                Credenciales de acceso
-            </flux:heading>
+            <flux:separator />
 
-            @if ($connectionType === 'p2p')
-                <flux:text class="text-xs">
+            <div class="space-y-4">
 
-                    Utilizá el usuario y la contraseña del DVR,
-                    NVR o cámara, no las credenciales de tu cuenta DMSS.
+                <flux:heading>
+                    Credenciales de acceso
+                </flux:heading>
 
-                </flux:text>
-            @endif
+                @if ($isDahuaP2p)
+                    <flux:text class="text-xs">
 
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        Utilizá el usuario y la contraseña del DVR,
+                        NVR o cámara, no las credenciales de tu cuenta DMSS.
 
-                <flux:input label="Usuario" placeholder="admin" autocomplete="off" wire:model="username"
-                    :required="$connectionType === 'p2p' && !$deviceId" />
+                    </flux:text>
+                @endif
 
-                <flux:input type="password" label="Contraseña" autocomplete="new-password" wire:model="password"
-                    :required="$connectionType === 'p2p' && !$deviceId" viewable />
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+                    <flux:input label="Usuario" placeholder="admin" autocomplete="off" wire:model="username"
+                        :required="$isDahuaP2p && !$deviceId" />
+
+                    <flux:input type="password" label="Contraseña" autocomplete="new-password" wire:model="password"
+                        :required="$isDahuaP2p && !$deviceId" viewable />
+
+                </div>
+
+                @if ($deviceId)
+                    <flux:text class="text-xs">
+
+                        Dejá estos campos vacíos para conservar
+                        las credenciales actuales.
+
+                    </flux:text>
+                @endif
 
             </div>
 
-            @if ($deviceId)
-                <flux:text class="text-xs">
-
-                    Dejá estos campos vacíos para conservar
-                    las credenciales actuales.
-
-                </flux:text>
-            @endif
-
-        </div>
+        @endif
 
         <flux:separator />
 
-        {{-- Configuración adicional --}}
+        {{-- CONFIGURACIÓN ADICIONAL --}}
+
         <div class="space-y-4">
 
-            <flux:textarea label="Observaciones" placeholder="Información adicional del dispositivo..." rows="3"
-                wire:model="notes" />
+            <flux:heading>
+                Configuración adicional
+            </flux:heading>
 
-            <flux:switch label="Dispositivo activo" wire:model="isActive" />
+            <flux:textarea label="Observaciones" placeholder="Información adicional del dispositivo..."
+                rows="3" wire:model="notes" />
+
+            <flux:switch label="Dispositivo activo" wire:model="isActive" :disabled="$editingHikConnect" />
 
         </div>
 
-        {{-- Información temporal P2P --}}
-        @if ($connectionType === 'p2p')
+        {{-- INFORMACIÓN DAHUA --}}
+
+        @if ($isDahuaP2p)
             <div
                 class="flex items-start gap-2 rounded-lg
                         border border-amber-200 bg-amber-50 p-3
@@ -291,9 +726,29 @@
 
                 <div class="text-xs text-amber-700 dark:text-amber-400">
 
-                    El dispositivo se guardará con su configuración P2P.
-                    La conexión y sincronización de cámaras todavía
-                    están pendientes de implementación.
+                    Una vez guardado el dispositivo, utilizá el botón
+                    Conectar P2P para establecer la conexión.
+
+                </div>
+
+            </div>
+        @endif
+
+        {{-- INFORMACIÓN HIK-CONNECT --}}
+
+        @if ($isHikConnect && !$deviceId)
+            <div
+                class="flex items-start gap-2 rounded-lg
+                        border border-blue-200 bg-blue-50 p-3
+                        dark:border-blue-900 dark:bg-blue-950/50">
+
+                <flux:icon.information-circle class="size-5 shrink-0 text-blue-500" />
+
+                <div class="text-xs text-blue-700 dark:text-blue-400">
+
+                    Los dispositivos y cámaras se importarán a Atalaya.
+                    La transmisión de video se iniciará bajo demanda
+                    cuando sea solicitada.
 
                 </div>
 
@@ -302,18 +757,42 @@
 
         <flux:separator />
 
-        {{-- Botones --}}
+        {{-- BOTONES --}}
+
         <div class="flex justify-end gap-2">
 
-            <flux:button type="button" variant="ghost" wire:click="closeModal">
+            <flux:button type="button" variant="ghost" wire:click="closeModal" wire:loading.attr="disabled"
+                wire:target="save,loadCloudDevices">
 
                 Cancelar
 
             </flux:button>
 
-            <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="save">
+            <flux:button type="submit" variant="primary" wire:loading.attr="disabled"
+                wire:target="save,loadCloudDevices"
+                :disabled="$isHikConnect && !$deviceId && (
+                    !$cloudAccountId ||
+                    !$serialNumber ||
+                    count($selectedChannels) === 0
+                )">
 
-                {{ $deviceId ? 'Guardar cambios' : 'Agregar dispositivo' }}
+                <span wire:loading.remove wire:target="save">
+
+                    @if ($deviceId)
+                        Guardar cambios
+                    @elseif ($isHikConnect)
+                        Importar dispositivo
+                    @else
+                        Agregar dispositivo
+                    @endif
+
+                </span>
+
+                <span wire:loading wire:target="save">
+
+                    {{ $isHikConnect && !$deviceId ? 'Importando...' : 'Guardando...' }}
+
+                </span>
 
             </flux:button>
 

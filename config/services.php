@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'hikconnect' => [
+        'url' => env('HIKCONNECT_API_URL', 'http://127.0.0.1:8095'),
+        'timeout' => (int) env('HIKCONNECT_API_TIMEOUT', 60),
+    ],
+
 ];

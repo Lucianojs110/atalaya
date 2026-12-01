@@ -5,6 +5,7 @@ namespace App\Services\Cameras;
 use App\Models\Camera;
 use App\Models\CameraStream;
 use App\Services\MediaMTX\MediaMTXService;
+use App\Services\P2p\HikConnectService;
 use RuntimeException;
 use Throwable;
 
@@ -12,7 +13,8 @@ class CameraStreamService
 {
     public function __construct(
         private MediaMTXService $mediaMTX,
-        private RtspUrlService $rtspUrlService
+        private RtspUrlService $rtspUrlService,
+        private HikConnectService $hikConnect
     ) {}
 
     /*
@@ -24,7 +26,7 @@ class CameraStreamService
     public function register(CameraStream $stream): bool
     {
         try {
-            $stream->loadMissing('camera.device');
+            $stream->loadMissing('camera.device.cloudAccount');
 
             if (
                 ! $stream->is_active ||
@@ -36,15 +38,43 @@ class CameraStreamService
                 );
             }
 
+            $device = $stream->camera->device;
+
+            $isHikConnect = $device->usesHikConnect();
+
+            /*
+            |--------------------------------------------------------------------------
+            | Hik-Connect
+            |--------------------------------------------------------------------------
+            */
+
+            if ($isHikConnect) {
+
+                if (! $device->isHikConnectConfigured()) {
+                    throw new RuntimeException(
+                        'El dispositivo Hik-Connect no está configurado.'
+                    );
+                }
+
+                $stream->update([
+                    'mediamtx_path' => $this->hikConnect
+                        ->resolvePath($stream),
+                ]);
+            }
+
             if (blank($stream->mediamtx_path)) {
                 throw new RuntimeException(
                     'El stream no tiene identificador MediaMTX.'
                 );
             }
 
-            $device = $stream->camera->device;
+            /*
+            |--------------------------------------------------------------------------
+            | Dahua P2P
+            |--------------------------------------------------------------------------
+            */
 
-            if ($device->usesP2p()) {
+            if ($device->usesP2p() && ! $isHikConnect) {
 
                 if (! config('p2p.enabled')) {
                     throw new RuntimeException(
@@ -59,25 +89,25 @@ class CameraStreamService
                 }
             }
 
-            $source = $this->rtspUrlService->build($stream);
+            /*
+            |--------------------------------------------------------------------------
+            | Fuente de video
+            |--------------------------------------------------------------------------
+            */
+
+            $source = $isHikConnect
+                ? 'publisher'
+                : $this->rtspUrlService->build($stream);
 
             $configuration = [
                 'source' => $source,
 
-                'rtspTransport' => $stream->transport ?: 'tcp',
-
-                'sourceOnDemand' => config(
-                    'mediamtx.stream.source_on_demand',
-                    true
-                ),
-
-                'sourceOnDemandStartTimeout' => config(
-                    'mediamtx.stream.source_on_demand_start_timeout'
-                ),
-
-                'sourceOnDemandCloseAfter' => config(
-                    'mediamtx.stream.source_on_demand_close_after'
-                ),
+                'sourceOnDemand' => $isHikConnect
+                    ? false
+                    : config(
+                        'mediamtx.stream.source_on_demand',
+                        true
+                    ),
 
                 'record' => false,
 
@@ -102,21 +132,52 @@ class CameraStreamService
                 ),
             ];
 
+            /*
+            |--------------------------------------------------------------------------
+            | Configuración para fuentes RTSP externas
+            |--------------------------------------------------------------------------
+            */
+
+            if (! $isHikConnect) {
+
+                $configuration['rtspTransport'] =
+                    $stream->transport ?: 'tcp';
+
+                $configuration['sourceOnDemandStartTimeout'] =
+                    config(
+                        'mediamtx.stream.source_on_demand_start_timeout'
+                    );
+
+                $configuration['sourceOnDemandCloseAfter'] =
+                    config(
+                        'mediamtx.stream.source_on_demand_close_after'
+                    );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Crear o actualizar ruta
+            |--------------------------------------------------------------------------
+            */
+
             $existing = $this->mediaMTX->getPathConfig(
                 $stream->mediamtx_path
             );
 
             if ($existing === null) {
+
                 $registered = $this->mediaMTX->createPath(
                     $stream->mediamtx_path,
                     $configuration
                 );
             } else {
-                // No interrumpir una grabación existente.
-                unset(
-                    $configuration['record'],
-                    $configuration['sourceOnDemand']
-                );
+
+                // Preservar una grabación existente.
+                unset($configuration['record']);
+
+                if (! $isHikConnect) {
+                    unset($configuration['sourceOnDemand']);
+                }
 
                 $registered = $this->mediaMTX->updatePath(
                     $stream->mediamtx_path,
@@ -166,6 +227,99 @@ class CameraStreamService
 
     /*
     |--------------------------------------------------------------------------
+    | Iniciar transmisión en vivo
+    |--------------------------------------------------------------------------
+    */
+
+    public function startLive(CameraStream $stream): bool
+    {
+        try {
+            $stream->loadMissing('camera.device.cloudAccount');
+
+            $camera = $stream->camera;
+            $device = $camera?->device;
+
+            if (
+                ! $device ||
+                ! $device->is_active ||
+                ! $camera->is_active ||
+                ! $stream->is_active
+            ) {
+                throw new RuntimeException(
+                    'La cámara o el stream está deshabilitado.'
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Hik-Connect
+            |--------------------------------------------------------------------------
+            */
+
+            if ($device->usesHikConnect()) {
+
+                if (! $device->isHikConnectConfigured()) {
+                    throw new RuntimeException(
+                        'El dispositivo Hik-Connect no está configurado.'
+                    );
+                }
+
+                $path = $this->hikConnect->resolvePath($stream);
+
+                $configuration = $this->mediaMTX->getPathConfig(
+                    $path
+                );
+
+                if (
+                    $stream->mediamtx_path !== $path ||
+                    $configuration === null ||
+                    ($configuration['source'] ?? null) !== 'publisher'
+                ) {
+                    if (! $this->register($stream)) {
+                        return false;
+                    }
+                }
+
+                $this->hikConnect->startStream($stream);
+
+                return true;
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Conexión directa, VPN o Dahua
+            |--------------------------------------------------------------------------
+            */
+
+            if (blank($stream->mediamtx_path)) {
+                throw new RuntimeException(
+                    'El stream no tiene identificador MediaMTX.'
+                );
+            }
+
+            if (
+                $this->mediaMTX->getPathConfig(
+                    $stream->mediamtx_path
+                ) === null
+            ) {
+                return $this->register($stream);
+            }
+
+            // MediaMTX inicia estas fuentes bajo demanda.
+
+            return true;
+        } catch (Throwable $exception) {
+
+            $stream->markError(
+                'No se pudo iniciar la transmisión.'
+            );
+
+            return false;
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | Eliminar stream de MediaMTX
     |--------------------------------------------------------------------------
     */
@@ -173,9 +327,32 @@ class CameraStreamService
     public function unregister(CameraStream $stream): bool
     {
         try {
+            $stream->loadMissing('camera.device');
+
             if (blank($stream->mediamtx_path)) {
                 return true;
             }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Detener worker Hik-Connect
+            |--------------------------------------------------------------------------
+            */
+
+            if ($stream->camera?->device?->usesHikConnect()) {
+
+                if (! $this->hikConnect->stopStream($stream)) {
+                    throw new RuntimeException(
+                        'No se pudo detener el worker Hik-Connect.'
+                    );
+                }
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Eliminar ruta MediaMTX
+            |--------------------------------------------------------------------------
+            */
 
             $deleted = $this->mediaMTX->deletePath(
                 $stream->mediamtx_path
@@ -242,7 +419,14 @@ class CameraStreamService
             foreach ($path['tracks2'] ?? [] as $track) {
 
                 $codec = $track['codec'] ?? null;
+
                 $properties = $track['codecProps'] ?? [];
+
+                /*
+                |--------------------------------------------------------------------------
+                | Video
+                |--------------------------------------------------------------------------
+                */
 
                 if (
                     in_array($codec, [
@@ -262,6 +446,12 @@ class CameraStreamService
                     $data['height'] =
                         $properties['height'] ?? null;
                 }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Audio
+                |--------------------------------------------------------------------------
+                */
 
                 if (
                     isset($properties['sampleRate']) ||
@@ -288,6 +478,28 @@ class CameraStreamService
             $stream->markError(
                 'No se pudo consultar el estado del stream.'
             );
+
+            return false;
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Comprobar disponibilidad
+    |--------------------------------------------------------------------------
+    */
+
+    public function isReady(CameraStream $stream): bool
+    {
+        if (blank($stream->mediamtx_path)) {
+            return false;
+        }
+
+        try {
+            return $this->mediaMTX->isReady(
+                $stream->mediamtx_path
+            );
+        } catch (Throwable) {
 
             return false;
         }
