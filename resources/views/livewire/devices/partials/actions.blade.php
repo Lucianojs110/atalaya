@@ -1,6 +1,6 @@
-@can('update', $device)
+<div class="flex flex-wrap items-center gap-1">
 
-    <div class="flex flex-wrap items-center gap-1">
+    @can('update', $device)
 
         {{-- ACCIONES REGISTRO ACTIVO DAHUA --}}
 
@@ -28,12 +28,8 @@
                 @if (in_array($device->p2p_status, ['disconnected', 'error']))
                     <flux:button variant="primary" size="sm" icon="play"
                         wire:click="connectP2p({{ $device->id }})" wire:loading.attr="disabled">
-
                         {{ $device->p2p_status === 'error' ? 'Reconectar' : 'Conectar' }}
-
                     </flux:button>
-
-                    {{-- Dispositivo conectado --}}
                 @elseif ($device->p2p_status === 'connected')
                     {{-- Reiniciar --}}
 
@@ -46,8 +42,6 @@
 
                     <flux:button variant="ghost" size="sm" icon="signal" title="Comprobar conexión P2P"
                         wire:click="checkP2p({{ $device->id }})" wire:loading.attr="disabled" />
-
-                    {{-- Conexión en proceso --}}
                 @elseif ($device->p2p_status === 'connecting')
                     <div class="flex items-center gap-2 px-2 text-xs text-amber-500">
 
@@ -70,7 +64,7 @@
             {{-- Liberar conexión P2P --}}
 
             @if (filled($device->p2p_container_name) && !$device->isP2pConnecting())
-                <flux:button variant="ghost" size="sm" icon="trash" title="Liberar conexión P2P"
+                <flux:button variant="ghost" size="sm" icon="link-slash" title="Liberar conexión P2P"
                     class="text-red-600 dark:text-red-400" wire:click="releaseP2p({{ $device->id }})"
                     wire:confirm="¿Liberar la conexión P2P? Se eliminará el túnel y se interrumpirá el video, pero se conservarán las cámaras."
                     wire:loading.attr="disabled" />
@@ -89,6 +83,17 @@
             title="{{ $editDisabled ? 'Primero debe liberar la conexión P2P' : 'Editar dispositivo' }}"
             wire:click="edit({{ $device->id }})" wire:loading.attr="disabled" :disabled="$editDisabled" />
 
-    </div>
+    @endcan
 
-@endcan
+    {{-- ELIMINAR DISPOSITIVO --}}
+
+    @if ($allowDelete ?? false)
+        @can('delete', $device)
+            <flux:button variant="ghost" size="sm" icon="trash" title="Eliminar dispositivo"
+                class="text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950"
+                wire:click="confirmDelete({{ $device->id }})" wire:loading.attr="disabled"
+                :disabled="$device->usesDahuaP2p() && $device->isP2pConnecting()" />
+        @endcan
+    @endif
+
+</div>

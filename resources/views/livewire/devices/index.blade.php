@@ -4,7 +4,7 @@
     });
 @endphp
 
-<div class="space-y-3 sm:space-y-6" @if ($hasRemoteDevices) wire:poll.5s.visible="refreshDeviceStatus" @endif>
+<div class="space-y-3 sm:space-y-6" @if ($hasRemoteDevices && !$showDeleteModal) wire:poll.5s.visible="refreshDeviceStatus" @endif>
     {{-- Cabecera --}}
     <div class="flex flex-col gap-3 sm:flex-row
                 sm:items-center sm:justify-between">
@@ -474,6 +474,7 @@
 
                                         @include('livewire.devices.partials.actions', [
                                             'device' => $device,
+                                            'allowDelete' => true,
                                         ])
 
                                         @if ($device->site)
@@ -661,6 +662,10 @@
         @endif
 
     </div>
+
+    {{-- Modal de eliminación --}}
+    @include('livewire.devices.partials.delete-modal')
+
 
     {{-- Formulario reutilizable de dispositivos --}}
     @livewire('devices.form', [], key('global-device-form'))

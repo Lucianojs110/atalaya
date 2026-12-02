@@ -5,7 +5,7 @@
                 bg-white p-4 sm:p-5
                 dark:border-zinc-700 dark:bg-zinc-900">
 
-        {{-- Cabecera --}}
+        {{-- CABECERA --}}
 
         <div class="flex flex-col gap-4 sm:flex-row
                     sm:items-center sm:justify-between">
@@ -24,9 +24,7 @@
 
             @can('create', [\App\Models\Device::class, $site])
                 <flux:button variant="primary" icon="plus" wire:click="create">
-
                     Agregar dispositivo
-
                 </flux:button>
             @endcan
 
@@ -34,7 +32,7 @@
 
         <flux:separator class="my-4" />
 
-        {{-- Mensaje de éxito --}}
+        {{-- MENSAJE DE ÉXITO --}}
 
         @if (session()->has('device-success'))
             <div
@@ -50,7 +48,7 @@
             </div>
         @endif
 
-        {{-- Mensaje de error --}}
+        {{-- MENSAJE DE ERROR --}}
 
         @if (session()->has('device-error'))
             <div
@@ -77,7 +75,7 @@
             </div>
         @enderror
 
-        {{-- Filtros --}}
+        {{-- FILTROS --}}
 
         <div class="mb-4 grid grid-cols-1 gap-3
                     sm:grid-cols-2 lg:grid-cols-4">
@@ -135,13 +133,21 @@
 
         </div>
 
-        {{-- Listado de dispositivos --}}
+        {{-- VERIFICAR DISPOSITIVOS REMOTOS --}}
 
-        <div @if (!$showModal && $devices->contains(fn($device) => $device->usesP2p() || $device->usesAutoRegister())) wire:poll.5s.visible="refreshDeviceStatus" @endif>
+        @php
+            $hasRemoteDevices = $devices->contains(function ($device) {
+                return $device->usesP2p() || $device->usesAutoRegister();
+            });
+        @endphp
+
+        {{-- LISTADO DE DISPOSITIVOS --}}
+
+        <div @if (!$showModal && !$showDeleteModal && $hasRemoteDevices) wire:poll.5s.visible="refreshDeviceStatus" @endif>
 
             @if ($devices->isNotEmpty())
 
-                {{-- Tabla escritorio --}}
+                {{-- TABLA ESCRITORIO --}}
 
                 <div class="hidden overflow-x-auto md:block">
 
@@ -149,8 +155,7 @@
 
                         <thead
                             class="border-b border-zinc-200
-                                      text-zinc-500
-                                      dark:border-zinc-700
+                                      text-zinc-500 dark:border-zinc-700
                                       dark:text-zinc-400">
 
                             <tr>
@@ -188,7 +193,7 @@
                                     class="hover:bg-zinc-50
                                            dark:hover:bg-zinc-800/50">
 
-                                    {{-- Dispositivo --}}
+                                    {{-- DISPOSITIVO --}}
 
                                     <td class="px-3 py-4">
 
@@ -233,7 +238,7 @@
 
                                     </td>
 
-                                    {{-- Conexión --}}
+                                    {{-- CONEXIÓN --}}
 
                                     <td class="px-3 py-4">
 
@@ -243,7 +248,7 @@
 
                                     </td>
 
-                                    {{-- Canales --}}
+                                    {{-- CANALES --}}
 
                                     <td class="px-3 py-4">
 
@@ -261,15 +266,17 @@
 
                                     </td>
 
-                                    {{-- Estado --}}
+                                    {{-- ESTADO --}}
 
                                     <td class="px-3 py-4">
 
-                                        @include('livewire.devices.partials.status', ['device' => $device])
+                                        @include('livewire.devices.partials.status', [
+                                            'device' => $device,
+                                        ])
 
                                     </td>
 
-                                    {{-- Acciones --}}
+                                    {{-- ACCIONES COMPARTIDAS --}}
 
                                     <td class="px-3 py-4">
 
@@ -277,6 +284,7 @@
 
                                             @include('livewire.devices.partials.actions', [
                                                 'device' => $device,
+                                                'allowDelete' => true,
                                             ])
 
                                         </div>
@@ -292,7 +300,7 @@
 
                 </div>
 
-                {{-- Tarjetas móviles --}}
+                {{-- TARJETAS MÓVILES --}}
 
                 <div class="space-y-3 md:hidden">
 
@@ -301,7 +309,7 @@
                             class="rounded-lg border border-zinc-200
                                    p-3 dark:border-zinc-700">
 
-                            {{-- Cabecera --}}
+                            {{-- CABECERA --}}
 
                             <div class="flex items-start gap-3">
 
@@ -342,13 +350,15 @@
 
                             </div>
 
-                            {{-- Información --}}
+                            {{-- INFORMACIÓN --}}
 
                             <div class="mt-3 grid grid-cols-2 gap-3">
 
                                 <div class="min-w-0 break-words text-sm">
 
-                                    @include('livewire.devices.partials.connection', ['device' => $device])
+                                    @include('livewire.devices.partials.connection', [
+                                        'device' => $device,
+                                    ])
 
                                     <div class="mt-1 text-xs text-zinc-500">
 
@@ -363,39 +373,46 @@
 
                                 <div class="min-w-0 text-right">
 
-                                    @include('livewire.devices.partials.status', ['device' => $device])
+                                    @include('livewire.devices.partials.status', [
+                                        'device' => $device,
+                                    ])
 
                                 </div>
 
                             </div>
 
-                            {{-- Acciones --}}
+                            {{-- ACCIONES COMPARTIDAS --}}
 
-                            @can('update', $device)
+                            @if (auth()->user()->can('update', $device) || auth()->user()->can('delete', $device))
                                 <div
                                     class="mt-3 flex justify-end
                                             border-t border-zinc-100
                                             pt-2 dark:border-zinc-800">
 
-                                    @include('livewire.devices.partials.actions', ['device' => $device])
+                                    @include('livewire.devices.partials.actions', [
+                                        'device' => $device,
+                                        'allowDelete' => true,
+                                    ])
 
                                 </div>
-                            @endcan
+                            @endif
 
                         </div>
                     @endforeach
 
                 </div>
 
-                {{-- Paginación --}}
+                {{-- PAGINACIÓN --}}
 
                 @if ($devices->hasPages())
                     <div class="mt-4">
+
                         {{ $devices->links() }}
+
                     </div>
                 @endif
             @else
-                {{-- Estado vacío --}}
+                {{-- ESTADO VACÍO --}}
 
                 <div
                     class="flex flex-col items-center
@@ -428,9 +445,7 @@
                     @if (!$search && !$filterType && !$filterStatus)
                         @can('create', [\App\Models\Device::class, $site])
                             <flux:button variant="primary" icon="plus" size="sm" wire:click="create">
-
                                 Agregar dispositivo
-
                             </flux:button>
                         @endcan
                     @endif
@@ -443,10 +458,14 @@
 
     </div>
 
-    {{-- Modal --}}
+    {{-- MODAL CREAR / EDITAR DISPOSITIVO --}}
 
     @if ($showModal)
         @include('livewire.devices.partials.modal')
     @endif
+
+    {{-- MODAL ELIMINAR DISPOSITIVO --}}
+
+    @include('livewire.devices.partials.delete-modal')
 
 </div>

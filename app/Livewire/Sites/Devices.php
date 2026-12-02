@@ -21,6 +21,7 @@ use App\Jobs\P2p\ReleaseP2pDeviceJob;
 use App\Models\CloudAccount;
 use App\Services\P2p\HikConnectImportService;
 use Livewire\Attributes\Computed;
+use App\Services\Cameras\DeviceDeletionService;
 
 class Devices extends Component
 {
@@ -69,6 +70,13 @@ class Devices extends Component
     public bool $isActive = true;
 
     public string $notes = '';
+
+    public bool $showDeleteModal = false;
+
+    #[\Livewire\Attributes\Locked]
+    public ?int $deleteDeviceId = null;
+
+    public string $deleteDeviceName = '';
 
     /*
 |--------------------------------------------------------------------------
@@ -1691,6 +1699,81 @@ class Devices extends Component
     public function refreshP2pStatus(): void
     {
         $this->refreshDeviceStatus();
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Eliminar dispositivo
+|--------------------------------------------------------------------------
+*/
+
+    public function confirmDelete(int $deviceId): void
+    {
+        $site = $this->getSite();
+
+        $device = $site->devices()
+            ->findOrFail($deviceId);
+
+        $this->authorize('delete', $device);
+
+        $this->deleteDeviceId = $device->id;
+
+        $this->deleteDeviceName = $device->name;
+
+        $this->showDeleteModal = true;
+    }
+
+    public function cancelDelete(): void
+    {
+        $this->reset([
+            'showDeleteModal',
+            'deleteDeviceId',
+            'deleteDeviceName',
+        ]);
+    }
+
+    public function deleteDevice(): void
+    {
+        if (! $this->deleteDeviceId) {
+            return;
+        }
+
+        $site = $this->getSite();
+
+        $device = $site->devices()
+            ->findOrFail($this->deleteDeviceId);
+
+        $this->authorize('delete', $device);
+
+        try {
+
+            app(DeviceDeletionService::class)
+                ->delete($device);
+        } catch (Throwable $exception) {
+
+            $this->cancelDelete();
+
+            session()->flash(
+                'device-error',
+                'No se pudo eliminar el dispositivo. '
+                    . 'Verificá sus conexiones y volvé a intentar.'
+            );
+
+            $this->dispatch('devices-updated');
+
+            return;
+        }
+
+        $this->cancelDelete();
+
+        $this->resetPage();
+
+        session()->flash(
+            'device-success',
+            'Dispositivo eliminado correctamente.'
+        );
+
+        $this->dispatch('devices-updated');
     }
     /*
     |--------------------------------------------------------------------------

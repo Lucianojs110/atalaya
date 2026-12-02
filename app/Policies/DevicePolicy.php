@@ -55,7 +55,7 @@ class DevicePolicy
 
     public function delete(User $user, Device $device): bool
     {
-        return false;
+        return $user->isSuperAdmin();
     }
 
     public function restore(User $user, Device $device): bool

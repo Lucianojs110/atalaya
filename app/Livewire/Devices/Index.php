@@ -18,6 +18,7 @@ use Livewire\WithPagination;
 use App\Jobs\P2p\ReleaseP2pDeviceJob;
 use App\Services\Cameras\DeviceSyncService;
 use Throwable;
+use App\Services\Cameras\DeviceDeletionService;
 
 #[Layout('components.layouts.app')]
 class Index extends Component
@@ -31,6 +32,13 @@ class Index extends Component
     public string $filterBrand = '';
     public string $filterStatus = '';
     public string $filterConnection = '';
+
+    public bool $showDeleteModal = false;
+
+    #[\Livewire\Attributes\Locked]
+    public ?int $deleteDeviceId = null;
+
+    public string $deleteDeviceName = '';
 
     /*
     |--------------------------------------------------------------------------
@@ -522,6 +530,78 @@ class Index extends Component
                 'No se pudo consultar el estado del dispositivo.'
             );
         }
+
+        $this->dispatch('devices-updated');
+    }
+
+
+    /*
+|--------------------------------------------------------------------------
+| Eliminar dispositivo
+|--------------------------------------------------------------------------
+*/
+
+    public function confirmDelete(int $deviceId): void
+    {
+        $device = $this->availableDevices()
+            ->findOrFail($deviceId);
+
+        $this->authorize('delete', $device);
+
+        $this->deleteDeviceId = $device->id;
+
+        $this->deleteDeviceName = $device->name;
+
+        $this->showDeleteModal = true;
+    }
+
+    public function cancelDelete(): void
+    {
+        $this->reset([
+            'showDeleteModal',
+            'deleteDeviceId',
+            'deleteDeviceName',
+        ]);
+    }
+
+    public function deleteDevice(): void
+    {
+        if (! $this->deleteDeviceId) {
+            return;
+        }
+
+        $device = $this->availableDevices()
+            ->findOrFail($this->deleteDeviceId);
+
+        $this->authorize('delete', $device);
+
+        try {
+
+            app(DeviceDeletionService::class)
+                ->delete($device);
+        } catch (Throwable $exception) {
+
+            $this->cancelDelete();
+
+            session()->flash(
+                'device-error',
+                'No se pudo eliminar el dispositivo. '
+                    . 'Verificá sus conexiones y volvé a intentar.'
+            );
+
+            $this->dispatch('devices-updated');
+
+            return;
+        }
+
+        $this->cancelDelete();
+
+        $this->resetPage();
+
+        session()->flash(
+            'device-success',
+            'Dispositivo eliminado correctamente.'
+        );
 
         $this->dispatch('devices-updated');
     }
