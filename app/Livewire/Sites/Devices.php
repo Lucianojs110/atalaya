@@ -163,11 +163,17 @@ class Devices extends Component
             $this->connectionType = Device::CONNECTION_VPN;
         }
 
+        if (
+            $this->brand !== Device::BRAND_DAHUA
+            && $this->connectionType === Device::CONNECTION_AUTO_REGISTER
+        ) {
+            $this->connectionType = Device::CONNECTION_VPN;
+        }
+
         $this->resetCloudForm();
 
         $this->resetValidation('connectionType');
     }
-
     public function updatedConnectionType(): void
     {
         if ($this->connectionType !== Device::CONNECTION_VPN) {
@@ -200,6 +206,12 @@ class Devices extends Component
     {
         return $this->brand === Device::BRAND_HIKVISION
             && $this->connectionType === Device::CONNECTION_P2P;
+    }
+
+    public function isAutoRegister(): bool
+    {
+        return $this->brand === Device::BRAND_DAHUA
+            && $this->connectionType === Device::CONNECTION_AUTO_REGISTER;
     }
 
     /*
@@ -722,6 +734,9 @@ class Devices extends Component
     protected function rules(): array
     {
         $isP2p = $this->connectionType === Device::CONNECTION_P2P;
+        $isAutoRegister = $this->isAutoRegister();
+
+        $isRemote = $isP2p || $isAutoRegister;
 
         return [
             'name' => [
@@ -770,6 +785,7 @@ class Devices extends Component
                             Device::CONNECTION_DIRECT,
                             Device::CONNECTION_VPN,
                             Device::CONNECTION_P2P,
+                            Device::CONNECTION_AUTO_REGISTER,
                         ]
                         : [
                             Device::CONNECTION_DIRECT,
@@ -788,7 +804,7 @@ class Devices extends Component
             ],
 
             'host' => [
-                $isP2p ? 'nullable' : 'required',
+                $isRemote ? 'nullable' : 'required',
                 'string',
                 'max:255',
             ],
@@ -799,14 +815,14 @@ class Devices extends Component
             ],
 
             'rtspPort' => [
-                $isP2p ? 'nullable' : 'required',
+                $isRemote ? 'nullable' : 'required',
                 'integer',
                 'min:1',
                 'max:65535',
             ],
 
             'httpPort' => [
-                $isP2p ? 'nullable' : 'required',
+                $isRemote ? 'nullable' : 'required',
                 'integer',
                 'min:1',
                 'max:65535',
@@ -1015,7 +1031,9 @@ class Devices extends Component
         $this->localIp = trim($this->localIp);
 
         $isP2p = $this->connectionType === Device::CONNECTION_P2P;
+        $isAutoRegister = $this->isAutoRegister();
 
+        $isRemote = $isP2p || $isAutoRegister;
         if ($this->connectionType !== Device::CONNECTION_VPN) {
             $this->gatewayId = null;
         }
@@ -1028,14 +1046,13 @@ class Devices extends Component
             $this->channelsCount = 1;
         }
 
-        if ($isP2p) {
+        if ($isRemote) {
             $this->host = '';
             $this->localIp = '';
             $this->gatewayId = null;
             $this->rtspPort = 554;
             $this->httpPort = 80;
         }
-
         $this->validate();
 
         /*
@@ -1044,7 +1061,7 @@ class Devices extends Component
         |--------------------------------------------------------------------------
         */
 
-        if ($isP2p) {
+        if ($isRemote) {
 
             $username = $this->username !== ''
                 ? $this->username
@@ -1133,11 +1150,11 @@ class Devices extends Component
             'connection_type' => $this->connectionType,
             'gateway_id' => $this->gatewayId,
 
-            'host' => $isP2p
+            'host' => $isRemote
                 ? null
                 : $this->host,
 
-            'local_ip' => $isP2p
+            'local_ip' => $isRemote
                 ? null
                 : ($this->localIp ?: null),
 
@@ -1198,6 +1215,21 @@ class Devices extends Component
                     'Este dispositivo ya tiene cámaras configuradas. '
                         . 'La migración de conexiones existentes a P2P '
                         . 'todavía no está disponible.',
+                ]);
+            }
+
+            if (
+                ($isAutoRegister || $device->usesAutoRegister())
+                && (
+                    $device->connection_type !== $this->connectionType
+                    || $device->brand !== $this->brand
+                )
+                && $device->cameras()->exists()
+            ) {
+                throw ValidationException::withMessages([
+                    'connectionType' =>
+                    'La migración de cámaras existentes hacia o desde '
+                        . 'Registro activo todavía no está disponible.',
                 ]);
             }
 
@@ -1265,6 +1297,21 @@ class Devices extends Component
         | establecer la conexión P2P.
         |
         */
+
+        if ($device->usesAutoRegister()) {
+
+            $message .= ' ID de registro activo: '
+                . $device->auto_register_id
+                . '.';
+
+            $this->closeModal();
+
+            $this->dispatch('devices-updated');
+
+            session()->flash('device-success', $message);
+
+            return;
+        }
 
         if ($device->usesP2p()) {
 

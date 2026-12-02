@@ -7,7 +7,11 @@
 
             $isDahuaP2p = $brand === 'dahua' && $connectionType === 'p2p';
 
+            $isAutoRegister = $brand === 'dahua' && $connectionType === 'auto_register';
+
             $editingHikConnect = $deviceId && $isHikConnect;
+
+            $requiresCredentials = $isDahuaP2p || $isAutoRegister;
         @endphp
 
         {{-- CABECERA --}}
@@ -111,6 +115,12 @@
                     </flux:select.option>
                 @endif
 
+                @if ($brand === 'dahua')
+                    <flux:select.option value="auto_register">
+                        Registro activo
+                    </flux:select.option>
+                @endif
+
             </flux:select>
 
             {{-- HIK-CONNECT --}}
@@ -164,16 +174,21 @@
                             <div class="space-y-3">
 
                                 <div>
+
                                     <flux:text class="text-xs">
                                         Cuenta Hik-Connect
                                     </flux:text>
 
                                     <div class="text-sm font-medium">
+
                                         {{ $this->cloudAccounts->firstWhere('id', $cloudAccountId)?->name ?? 'Cuenta vinculada' }}
+
                                     </div>
+
                                 </div>
 
                                 <div>
+
                                     <flux:text class="text-xs">
                                         Número de serie
                                     </flux:text>
@@ -181,9 +196,11 @@
                                     <div class="font-mono text-sm">
                                         {{ $serialNumber }}
                                     </div>
+
                                 </div>
 
                                 <div>
+
                                     <flux:text class="text-xs">
                                         Canales
                                     </flux:text>
@@ -191,6 +208,7 @@
                                     <div class="text-sm font-medium">
                                         {{ $channelsCount }}
                                     </div>
+
                                 </div>
 
                             </div>
@@ -260,8 +278,10 @@
 
                                 @if ($this->cloudAccounts->isEmpty())
                                     <flux:text class="text-xs">
+
                                         Todavía no hay cuentas Hik-Connect
                                         registradas. Agregá una nueva.
+
                                     </flux:text>
                                 @endif
 
@@ -431,9 +451,7 @@
 
                                             <div class="min-w-0 flex-1">
 
-                                                <div
-                                                    class="truncate
-                                                            text-sm font-medium">
+                                                <div class="truncate text-sm font-medium">
 
                                                     {{ $channel['name'] ?: 'Canal ' . $channel['channel'] }}
 
@@ -448,7 +466,9 @@
                                             </div>
 
                                             <flux:badge size="sm" color="zinc">
+
                                                 CH {{ $channel['channel'] }}
+
                                             </flux:badge>
 
                                         </label>
@@ -457,6 +477,7 @@
                                 </div>
 
                                 <flux:error name="selectedChannels" />
+
                                 <flux:error name="selectedChannels.*" />
 
                                 {{-- RESUMEN DE IMPORTACIÓN --}}
@@ -488,7 +509,9 @@
                                         <div class="px-2">
 
                                             <div class="text-lg font-semibold">
+
                                                 {{ count($selectedChannels) }}
+
                                             </div>
 
                                             <flux:text class="text-xs">
@@ -500,7 +523,9 @@
                                         <div class="px-2">
 
                                             <div class="text-lg font-semibold">
+
                                                 {{ count($selectedChannels) * 2 }}
+
                                             </div>
 
                                             <flux:text class="text-xs">
@@ -602,6 +627,190 @@
 
                 </div>
 
+                {{-- DAHUA AUTO REGISTER --}}
+            @elseif ($isAutoRegister)
+                <div class="space-y-4">
+
+                    {{-- INFORMACIÓN --}}
+
+                    <div
+                        class="flex items-start gap-3 rounded-lg
+                                border border-blue-200 bg-blue-50 p-3
+                                dark:border-blue-900 dark:bg-blue-950/50">
+
+                        <flux:icon.server class="mt-0.5 size-5 shrink-0 text-blue-500" />
+
+                        <div class="space-y-1">
+
+                            <div
+                                class="text-sm font-medium
+                                        text-blue-700 dark:text-blue-400">
+
+                                Registro activo Dahua
+
+                            </div>
+
+                            <div
+                                class="text-xs text-blue-600
+                                        dark:text-blue-300">
+
+                                El dispositivo inicia una conexión saliente
+                                hacia el servidor de Atalaya.
+
+                                No requiere una dirección IP pública en
+                                el sitio, VPN ni apertura de puertos en
+                                el router del cliente.
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    {{-- CONFIGURACIÓN DEL DVR --}}
+
+                    <div
+                        class="space-y-4 rounded-xl
+                                border border-zinc-200 bg-zinc-50 p-4
+                                dark:border-zinc-700 dark:bg-zinc-800/50">
+
+                        <div class="flex items-center gap-2">
+
+                            <flux:icon.server class="size-5 text-zinc-500" />
+
+                            <flux:heading>
+                                Configuración en el dispositivo
+                            </flux:heading>
+
+                        </div>
+
+                        <flux:text class="text-xs">
+
+                            Ingresá a la configuración de red del
+                            dispositivo Dahua y habilitá Registro activo
+                            (Auto Register).
+
+                            Utilizá los siguientes datos:
+
+                        </flux:text>
+
+                        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+                            {{-- SERVIDOR --}}
+
+                            <div class="space-y-1">
+
+                                <flux:text class="text-xs">
+                                    Dirección del servidor
+                                </flux:text>
+
+                                <div
+                                    class="rounded-lg border
+                                            border-zinc-200 bg-white p-3
+                                            font-mono text-sm
+                                            dark:border-zinc-700
+                                            dark:bg-zinc-900">
+
+                                    {{ config('services.dahua_auto_register.host', '191.96.251.142') }}
+
+                                </div>
+
+                            </div>
+
+                            {{-- PUERTO --}}
+
+                            <div class="space-y-1">
+
+                                <flux:text class="text-xs">
+                                    Puerto
+                                </flux:text>
+
+                                <div
+                                    class="rounded-lg border
+                                            border-zinc-200 bg-white p-3
+                                            font-mono text-sm
+                                            dark:border-zinc-700
+                                            dark:bg-zinc-900">
+
+                                    {{ config('services.dahua_auto_register.port', 9500) }}
+
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                        {{-- IDENTIFICADOR --}}
+
+                        <div class="space-y-1">
+
+                            <flux:text class="text-xs">
+                                ID de registro
+                            </flux:text>
+
+                            @if ($deviceId)
+                                <div
+                                    class="rounded-lg border
+                                            border-zinc-200 bg-white p-3
+                                            font-mono text-sm font-medium
+                                            dark:border-zinc-700
+                                            dark:bg-zinc-900">
+
+                                    atalaya-dvr-{{ $deviceId }}
+
+                                </div>
+
+                                <flux:text class="text-xs">
+
+                                    Copiá este identificador exactamente
+                                    como aparece en el campo ID de
+                                    Registro activo del dispositivo.
+
+                                </flux:text>
+                            @else
+                                <div
+                                    class="rounded-lg border border-dashed
+                                            border-zinc-300 p-3
+                                            text-sm text-zinc-500
+                                            dark:border-zinc-600
+                                            dark:text-zinc-400">
+
+                                    Se generará automáticamente al guardar.
+
+                                </div>
+
+                                <flux:text class="text-xs">
+
+                                    Guardá el dispositivo y volvé a editarlo
+                                    para consultar su identificador.
+
+                                </flux:text>
+                            @endif
+
+                        </div>
+
+                        <flux:separator />
+
+                        <div class="flex items-start gap-2">
+
+                            <flux:icon.information-circle class="size-4 shrink-0 text-zinc-500" />
+
+                            <flux:text class="text-xs">
+
+                                Registro activo es independiente del
+                                servicio P2P y de la aplicación DMSS.
+
+                                Podés mantener ambos servicios habilitados
+                                en el dispositivo.
+
+                            </flux:text>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
                 {{-- VPN Y CONEXIÓN DIRECTA --}}
             @else
                 @if ($connectionType === 'vpn')
@@ -665,7 +874,7 @@
                     Credenciales de acceso
                 </flux:heading>
 
-                @if ($isDahuaP2p)
+                @if ($requiresCredentials)
                     <flux:text class="text-xs">
 
                         Utilizá el usuario y la contraseña del DVR,
@@ -677,10 +886,10 @@
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
                     <flux:input label="Usuario" placeholder="admin" autocomplete="off" wire:model="username"
-                        :required="$isDahuaP2p && !$deviceId" />
+                        :required="$requiresCredentials && !$deviceId" />
 
                     <flux:input type="password" label="Contraseña" autocomplete="new-password" wire:model="password"
-                        :required="$isDahuaP2p && !$deviceId" viewable />
+                        :required="$requiresCredentials && !$deviceId" viewable />
 
                 </div>
 
@@ -714,7 +923,7 @@
 
         </div>
 
-        {{-- INFORMACIÓN DAHUA --}}
+        {{-- INFORMACIÓN DAHUA P2P --}}
 
         @if ($isDahuaP2p)
             <div
@@ -728,6 +937,29 @@
 
                     Una vez guardado el dispositivo, utilizá el botón
                     Conectar P2P para establecer la conexión.
+
+                </div>
+
+            </div>
+        @endif
+
+        {{-- INFORMACIÓN AUTO REGISTER --}}
+
+        @if ($isAutoRegister)
+            <div
+                class="flex items-start gap-2 rounded-lg
+                        border border-amber-200 bg-amber-50 p-3
+                        dark:border-amber-900 dark:bg-amber-950/50">
+
+                <flux:icon.information-circle class="size-5 shrink-0 text-amber-500" />
+
+                <div class="text-xs text-amber-700 dark:text-amber-400">
+
+                    Guardá el dispositivo y configurá Registro activo
+                    en el equipo Dahua con los datos indicados.
+
+                    La conexión se iniciará desde el dispositivo cuando
+                    el servicio de registro esté disponible.
 
                 </div>
 

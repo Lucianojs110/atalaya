@@ -32,6 +32,7 @@ class Device extends Model
     public const CONNECTION_DIRECT = 'direct';
     public const CONNECTION_VPN = 'vpn';
     public const CONNECTION_P2P = 'p2p';
+    public const CONNECTION_AUTO_REGISTER = 'auto_register';
 
     public const STATUS_UNKNOWN = 'unknown';
     public const STATUS_ONLINE = 'online';
@@ -42,6 +43,9 @@ class Device extends Model
     public const P2P_CONNECTING = 'connecting';
     public const P2P_CONNECTED = 'connected';
     public const P2P_ERROR = 'error';
+
+
+
 
     protected $fillable = [
         'site_id',
@@ -510,8 +514,17 @@ class Device extends Model
             self::CONNECTION_DIRECT => 'Conexión directa',
             self::CONNECTION_VPN => 'VPN',
             self::CONNECTION_P2P => 'P2P Cloud',
+            self::CONNECTION_AUTO_REGISTER => 'Registro activo',
             default => 'Desconocido',
         };
+    }
+
+    public function scopeAutoRegister(Builder $query): Builder
+    {
+        return $query->where(
+            'connection_type',
+            self::CONNECTION_AUTO_REGISTER
+        );
     }
 
     public function getP2pStatusLabelAttribute(): string
@@ -541,5 +554,51 @@ class Device extends Model
                 self::P2P_DISCONNECTED,
                 self::P2P_ERROR,
             ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Métodos Auto Register
+    |--------------------------------------------------------------------------
+    */
+
+    public function usesAutoRegister(): bool
+    {
+        return $this->connection_type === self::CONNECTION_AUTO_REGISTER;
+    }
+
+    public function supportsAutoRegister(): bool
+    {
+        return $this->isDahua();
+    }
+
+    public function usesDahuaAutoRegister(): bool
+    {
+        return $this->usesAutoRegister()
+            && $this->isDahua();
+    }
+
+    public function isAutoRegisterConfigured(): bool
+    {
+        return $this->usesAutoRegister()
+            && $this->supportsAutoRegister()
+            && $this->exists
+            && filled($this->username)
+            && filled($this->password);
+    }
+
+    public function getAutoRegisterIdAttribute(): ?string
+    {
+        if (! $this->exists) {
+            return null;
+        }
+
+        return 'atalaya-dvr-' . $this->id;
+    }
+
+    public function isAutoRegisterConnected(): bool
+    {
+        return $this->usesAutoRegister()
+            && $this->isOnline();
     }
 }
