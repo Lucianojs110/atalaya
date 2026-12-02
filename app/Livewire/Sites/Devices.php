@@ -1755,15 +1755,14 @@ class Devices extends Component
 
             session()->flash(
                 'device-error',
-                'No se pudo eliminar el dispositivo. '
-                    . 'Verificá sus conexiones y volvé a intentar.'
+                'No se pudo eliminar el dispositivo: '
+                    . $exception->getMessage()
             );
 
             $this->dispatch('devices-updated');
 
             return;
         }
-
         $this->cancelDelete();
 
         $this->resetPage();
