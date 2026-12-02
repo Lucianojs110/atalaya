@@ -22,6 +22,7 @@ use App\Models\CloudAccount;
 use App\Services\P2p\HikConnectImportService;
 use Livewire\Attributes\Computed;
 use App\Services\Cameras\DeviceDeletionService;
+use App\Jobs\P2p\DeleteDeviceJob;
 
 class Devices extends Component
 {
@@ -1747,8 +1748,22 @@ class Devices extends Component
 
         try {
 
-            app(DeviceDeletionService::class)
-                ->delete($device);
+            if ($device->usesDahuaP2p()) {
+                DeleteDeviceJob::dispatch($device->id);
+
+                $this->cancelDelete();
+
+                session()->flash(
+                    'device-success',
+                    'Eliminación del dispositivo solicitada.'
+                );
+
+                $this->dispatch('devices-updated');
+
+                return;
+            }
+
+            app(DeviceDeletionService::class)->delete($device);
         } catch (Throwable $exception) {
 
             $this->cancelDelete();

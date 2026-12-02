@@ -19,6 +19,7 @@ use App\Jobs\P2p\ReleaseP2pDeviceJob;
 use App\Services\Cameras\DeviceSyncService;
 use Throwable;
 use App\Services\Cameras\DeviceDeletionService;
+use App\Jobs\P2p\DeleteDeviceJob;
 
 #[Layout('components.layouts.app')]
 class Index extends Component
@@ -576,9 +577,22 @@ class Index extends Component
         $this->authorize('delete', $device);
 
         try {
+            if ($device->usesDahuaP2p()) {
+                DeleteDeviceJob::dispatch($device->id);
 
-            app(DeviceDeletionService::class)
-                ->delete($device);
+                $this->cancelDelete();
+
+                session()->flash(
+                    'device-success',
+                    'Eliminación del dispositivo solicitada.'
+                );
+
+                $this->dispatch('devices-updated');
+
+                return;
+            }
+
+            app(DeviceDeletionService::class)->delete($device);
         } catch (Throwable $exception) {
 
             $this->cancelDelete();
