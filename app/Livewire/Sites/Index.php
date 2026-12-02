@@ -4,11 +4,12 @@ namespace App\Livewire\Sites;
 
 use App\Models\Site;
 use App\Models\User;
+use App\Jobs\P2p\DeleteSiteJob;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
-use App\Jobs\P2p\ReleaseP2pDeviceJob;
+use Throwable;
 
 class Index extends Component
 {
@@ -34,6 +35,23 @@ class Index extends Component
     public string $timezone = 'America/Argentina/Buenos_Aires';
 
     public bool $is_active = true;
+
+    /*
+    |--------------------------------------------------------------------------
+    | Eliminación
+    |--------------------------------------------------------------------------
+    */
+
+    public bool $showDeleteModal = false;
+
+    #[Locked]
+    public ?int $deleteSiteId = null;
+
+    public string $deleteSiteName = '';
+
+    public int $deleteDevicesCount = 0;
+
+    public int $deleteCamerasCount = 0;
 
     public function mount(): void
     {
@@ -117,16 +135,19 @@ class Index extends Component
         $site = null;
 
         if ($this->siteId) {
+
             $site = Site::findOrFail($this->siteId);
 
             $this->authorize('update', $site);
         } else {
+
             $this->authorize('create', Site::class);
         }
 
         $data = $this->validate();
 
         if ($site) {
+
             $site->update($data);
 
             session()->flash(
@@ -134,6 +155,7 @@ class Index extends Component
                 'Instalación actualizada correctamente.'
             );
         } else {
+
             $data['created_by'] = auth()->id();
 
             Site::create($data);
@@ -173,6 +195,106 @@ class Index extends Component
 
         $this->resetValidation();
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Confirmar eliminación
+    |--------------------------------------------------------------------------
+    */
+
+    public function confirmDelete(int $id): void
+    {
+        abort_unless(
+            auth()->user()->isSuperAdmin(),
+            403
+        );
+
+        $site = Site::query()
+            ->accessibleBy(auth()->user())
+            ->withCount([
+                'devices',
+                'cameras',
+            ])
+            ->findOrFail($id);
+
+        $this->deleteSiteId = $site->id;
+        $this->deleteSiteName = $site->name;
+        $this->deleteDevicesCount = $site->devices_count;
+        $this->deleteCamerasCount = $site->cameras_count;
+
+        $this->showDeleteModal = true;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cancelar eliminación
+    |--------------------------------------------------------------------------
+    */
+
+    public function cancelDelete(): void
+    {
+        $this->reset([
+            'showDeleteModal',
+            'deleteSiteId',
+            'deleteSiteName',
+            'deleteDevicesCount',
+            'deleteCamerasCount',
+        ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Eliminar instalación
+    |--------------------------------------------------------------------------
+    */
+
+    public function deleteSite(): void
+    {
+        abort_unless(
+            auth()->user()->isSuperAdmin(),
+            403
+        );
+
+        if (! $this->showDeleteModal || ! $this->deleteSiteId) {
+            return;
+        }
+
+        $site = Site::query()
+            ->accessibleBy(auth()->user())
+            ->findOrFail($this->deleteSiteId);
+
+        try {
+
+            DeleteSiteJob::dispatch($site->id);
+        } catch (Throwable $exception) {
+
+            report($exception);
+
+            $this->cancelDelete();
+
+            session()->flash(
+                'error',
+                'No se pudo solicitar la eliminación de la instalación.'
+            );
+
+            return;
+        }
+
+        $this->cancelDelete();
+
+        $this->resetPage();
+
+        session()->flash(
+            'success',
+            'Eliminación de la instalación solicitada.'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Render
+    |--------------------------------------------------------------------------
+    */
 
     public function render()
     {
@@ -230,39 +352,5 @@ class Index extends Component
             'activeSites' => $activeSites,
             'totalCameras' => $totalCameras,
         ])->layout('components.layouts.app');
-    }
-
-    public function releaseP2p(int $deviceId): void
-    {
-        $device = $this->getP2pDevice($deviceId);
-
-        if ($device->isP2pConnecting()) {
-
-            session()->flash(
-                'device-error',
-                'Hay una conexión P2P en proceso.'
-            );
-
-            return;
-        }
-
-        if (blank($device->p2p_container_name)) {
-
-            session()->flash(
-                'device-error',
-                'El dispositivo no tiene un túnel P2P asignado.'
-            );
-
-            return;
-        }
-
-        ReleaseP2pDeviceJob::dispatch($device->id);
-
-        session()->flash(
-            'device-success',
-            'Solicitud de liberación P2P enviada.'
-        );
-
-        $this->dispatch('devices-updated');
     }
 }

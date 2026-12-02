@@ -1,8 +1,7 @@
-<div class="space-y-6">
+<div class="space-y-6" @if (!$showModal && !$showDeleteModal) wire:poll.5s @endif>
 
     {{-- Cabecera --}}
-    <div class="flex flex-col gap-4 sm:flex-row
-                sm:items-center sm:justify-between">
+    <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 
         <div>
             <flux:heading size="xl">
@@ -16,15 +15,13 @@
 
         @can('create', \App\Models\Site::class)
             <flux:button variant="primary" icon="plus" wire:click="create">
-
                 Nueva instalación
-
             </flux:button>
         @endcan
 
     </div>
 
-    {{-- Mensajes --}}
+    {{-- Mensajes de éxito --}}
     @if (session()->has('success'))
         <div
             class="rounded-xl border border-green-200
@@ -36,6 +33,23 @@
                 <flux:icon.check-circle class="size-5" />
 
                 {{ session('success') }}
+            </div>
+
+        </div>
+    @endif
+
+    {{-- Mensajes de error --}}
+    @if (session()->has('error'))
+        <div
+            class="rounded-xl border border-red-200
+                    bg-red-50 p-4 text-sm text-red-700
+                    dark:border-red-900 dark:bg-red-950
+                    dark:text-red-400">
+
+            <div class="flex items-center gap-2">
+                <flux:icon.exclamation-circle class="size-5" />
+
+                {{ session('error') }}
             </div>
 
         </div>
@@ -175,7 +189,7 @@
 
         </div>
 
-        {{-- Tabla --}}
+        {{-- Tabla escritorio --}}
         <div class="hidden overflow-x-auto md:block">
 
             <table class="w-full text-left text-sm">
@@ -228,9 +242,7 @@
                                             {{ $site->name }}
                                         </div>
 
-                                        <div
-                                            class="mt-0.5 text-xs
-                                                    text-zinc-500">
+                                        <div class="mt-0.5 text-xs text-zinc-500">
 
                                             {{ $site->city ?: 'Sin ubicación' }}
 
@@ -284,18 +296,33 @@
 
                             </td>
 
-                            {{-- Acciones --}}
+                            {{-- Acciones escritorio --}}
                             <td class="px-5 py-4">
 
                                 <div class="flex justify-end gap-1">
 
+                                    {{-- Ver --}}
                                     <flux:button variant="ghost" size="sm" icon="eye"
-                                        :href="route('sites.show', $site)" aria-label="Ver instalación" />
+                                        :href="route('sites.show', $site)" title="Ver instalación"
+                                        aria-label="Ver instalación" />
 
+                                    {{-- Editar --}}
                                     @can('update', $site)
                                         <flux:button variant="ghost" size="sm" icon="pencil-square"
-                                            wire:click="edit({{ $site->id }})" aria-label="Editar instalación" />
+                                            wire:click="edit({{ $site->id }})" title="Editar instalación"
+                                            aria-label="Editar instalación" />
                                     @endcan
+
+                                    {{-- Eliminar --}}
+                                    @if (auth()->user()->isSuperAdmin())
+                                        <flux:button variant="ghost" size="sm" icon="trash"
+                                            title="Eliminar instalación" aria-label="Eliminar instalación"
+                                            class="text-red-600 hover:bg-red-50
+                                                   dark:text-red-400
+                                                   dark:hover:bg-red-950"
+                                            wire:click="confirmDelete({{ $site->id }})"
+                                            wire:loading.attr="disabled" wire:target="confirmDelete,deleteSite" />
+                                    @endif
 
                                 </div>
 
@@ -306,6 +333,7 @@
                     @empty
 
                         <tr>
+
                             <td colspan="6" class="px-6 py-14">
 
                                 <div
@@ -330,15 +358,14 @@
 
                                     @can('create', \App\Models\Site::class)
                                         <flux:button size="sm" icon="plus" wire:click="create">
-
                                             Nueva instalación
-
                                         </flux:button>
                                     @endcan
 
                                 </div>
 
                             </td>
+
                         </tr>
                     @endforelse
 
@@ -355,13 +382,15 @@
             @forelse ($sites as $site)
                 <div class="space-y-3 p-4" wire:key="mobile-site-{{ $site->id }}">
 
+                    {{-- Encabezado instalación --}}
                     <div class="flex items-center gap-3">
 
                         <div
                             class="flex size-10 shrink-0
                                     items-center justify-center
                                     rounded-lg bg-blue-50
-                                    text-blue-600 dark:bg-blue-950
+                                    text-blue-600
+                                    dark:bg-blue-950
                                     dark:text-blue-400">
 
                             <flux:icon.building-office class="size-5" />
@@ -392,6 +421,7 @@
 
                     </div>
 
+                    {{-- Información --}}
                     <div
                         class="flex flex-wrap items-center
                                 gap-x-4 gap-y-1 text-xs text-zinc-500">
@@ -418,21 +448,32 @@
 
                     </div>
 
-                    <div class="flex justify-end gap-2">
+                    {{-- Acciones móvil --}}
+                    <div class="flex flex-wrap justify-end gap-2">
 
+                        {{-- Eliminar --}}
+                        @if (auth()->user()->isSuperAdmin())
+                            <flux:button size="sm" variant="ghost" icon="trash"
+                                class="text-red-600 hover:bg-red-50
+                                       dark:text-red-400
+                                       dark:hover:bg-red-950"
+                                wire:click="confirmDelete({{ $site->id }})" wire:loading.attr="disabled"
+                                wire:target="confirmDelete,deleteSite">
+                                Eliminar
+                            </flux:button>
+                        @endif
+
+                        {{-- Editar --}}
                         @can('update', $site)
                             <flux:button size="sm" variant="ghost" icon="pencil-square"
                                 wire:click="edit({{ $site->id }})">
-
                                 Editar
-
                             </flux:button>
                         @endcan
 
+                        {{-- Ver instalación --}}
                         <flux:button size="sm" icon="arrow-right" :href="route('sites.show', $site)">
-
                             Ver instalación
-
                         </flux:button>
 
                     </div>
@@ -470,11 +511,12 @@
 
     </div>
 
-    {{-- Modal --}}
+    {{-- Modal crear / editar instalación --}}
     <flux:modal name="site-form" wire:model.self="showModal" class="w-full md:min-w-[600px]">
 
         <form wire:submit="save" class="space-y-6">
 
+            {{-- Encabezado --}}
             <div>
 
                 <flux:heading size="lg">
@@ -550,15 +592,11 @@
                 <flux:select label="Zona horaria" wire:model="timezone">
 
                     <flux:select.option value="America/Argentina/Buenos_Aires">
-
                         Argentina (UTC-3)
-
                     </flux:select.option>
 
                     <flux:select.option value="America/Montevideo">
-
                         Uruguay (UTC-3)
-
                     </flux:select.option>
 
                     <flux:select.option value="UTC">
@@ -575,16 +613,14 @@
             <flux:switch label="Instalación activa" description="Habilita el acceso de los usuarios asignados."
                 wire:model="is_active" />
 
-            {{-- Acciones --}}
+            {{-- Acciones formulario --}}
             <div class="flex justify-end gap-2">
 
                 <flux:button type="button" variant="ghost" wire:click="closeModal">
-
                     Cancelar
-
                 </flux:button>
 
-                <flux:button type="submit" variant="primary">
+                <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="save">
 
                     {{ $siteId ? 'Guardar cambios' : 'Crear instalación' }}
 
@@ -595,5 +631,8 @@
         </form>
 
     </flux:modal>
+
+    {{-- Modal de eliminación --}}
+    @include('livewire.sites.partials.delete-modal')
 
 </div>
