@@ -1,4 +1,10 @@
-<div class="space-y-3 sm:space-y-6" @if ($devices->contains(fn($device) => $device->usesP2p() || $device->usesAutoRegister())) wire:poll.5s.visible="refreshDeviceStatus" @endif>
+@php
+    $hasRemoteDevices = $devices->contains(function ($device) {
+        return $device->usesP2p() || $device->usesAutoRegister();
+    });
+@endphp
+
+<div class="space-y-3 sm:space-y-6" @if ($hasRemoteDevices) wire:poll.5s.visible="refreshDeviceStatus" @endif>
     {{-- Cabecera --}}
     <div class="flex flex-col gap-3 sm:flex-row
                 sm:items-center sm:justify-between">
