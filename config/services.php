@@ -40,4 +40,21 @@ return [
         'timeout' => (int) env('HIKCONNECT_API_TIMEOUT', 60),
     ],
 
+    'dahua_auto_register' => [
+        'host' => env(
+            'DAHUA_AUTO_REGISTER_HOST',
+            '191.96.251.142'
+        ),
+
+        'port' => (int) env(
+            'DAHUA_AUTO_REGISTER_PORT',
+            9500
+        ),
+
+        'api_url' => env(
+            'DAHUA_AUTO_REGISTER_API_URL',
+            'http://127.0.0.1:8096'
+        ),
+    ],
+
 ];
