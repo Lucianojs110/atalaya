@@ -6,6 +6,7 @@ use App\Models\Camera;
 use App\Models\CameraStream;
 use App\Services\MediaMTX\MediaMTXService;
 use App\Services\P2p\HikConnectService;
+use App\Services\AutoRegister\DahuaAutoRegisterService;
 use RuntimeException;
 use Throwable;
 
@@ -14,7 +15,8 @@ class CameraStreamService
     public function __construct(
         private MediaMTXService $mediaMTX,
         private RtspUrlService $rtspUrlService,
-        private HikConnectService $hikConnect
+        private HikConnectService $hikConnect,
+        private DahuaAutoRegisterService $dahuaAutoRegister
     ) {}
 
     /*
@@ -26,6 +28,7 @@ class CameraStreamService
     public function register(CameraStream $stream): bool
     {
         try {
+
             $stream->loadMissing('camera.device.cloudAccount');
 
             if (
@@ -41,6 +44,10 @@ class CameraStreamService
             $device = $stream->camera->device;
 
             $isHikConnect = $device->usesHikConnect();
+
+            $isAutoRegister = $device->usesAutoRegister();
+
+            $isPublisher = $isHikConnect || $isAutoRegister;
 
             /*
             |--------------------------------------------------------------------------
@@ -61,6 +68,38 @@ class CameraStreamService
                         ->resolvePath($stream),
                 ]);
             }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Registro activo Dahua
+            |--------------------------------------------------------------------------
+            */
+
+            if ($isAutoRegister) {
+
+                if (! $device->isAutoRegisterConfigured()) {
+                    throw new RuntimeException(
+                        'El dispositivo no está configurado para Registro activo.'
+                    );
+                }
+
+                if (! in_array($stream->type, ['main', 'sub'], true)) {
+                    throw new RuntimeException(
+                        'Tipo de stream no compatible con Registro activo.'
+                    );
+                }
+
+                $stream->update([
+                    'mediamtx_path' => $this->dahuaAutoRegister
+                        ->resolvePath($stream),
+                ]);
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Validar identificador MediaMTX
+            |--------------------------------------------------------------------------
+            */
 
             if (blank($stream->mediamtx_path)) {
                 throw new RuntimeException(
@@ -95,14 +134,15 @@ class CameraStreamService
             |--------------------------------------------------------------------------
             */
 
-            $source = $isHikConnect
+            $source = $isPublisher
                 ? 'publisher'
                 : $this->rtspUrlService->build($stream);
 
             $configuration = [
+
                 'source' => $source,
 
-                'sourceOnDemand' => $isHikConnect
+                'sourceOnDemand' => $isPublisher
                     ? false
                     : config(
                         'mediamtx.stream.source_on_demand',
@@ -138,7 +178,7 @@ class CameraStreamService
             |--------------------------------------------------------------------------
             */
 
-            if (! $isHikConnect) {
+            if (! $isPublisher) {
 
                 $configuration['rtspTransport'] =
                     $stream->transport ?: 'tcp';
@@ -156,13 +196,19 @@ class CameraStreamService
 
             /*
             |--------------------------------------------------------------------------
-            | Crear o actualizar ruta
+            | Consultar configuración existente
             |--------------------------------------------------------------------------
             */
 
             $existing = $this->mediaMTX->getPathConfig(
                 $stream->mediamtx_path
             );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Crear o actualizar ruta
+            |--------------------------------------------------------------------------
+            */
 
             if ($existing === null) {
 
@@ -172,10 +218,39 @@ class CameraStreamService
                 );
             } else {
 
-                // Preservar una grabación existente.
+                $sourceChanged =
+                    ($existing['source'] ?? null) !== $source;
+
+                /*
+                |--------------------------------------------------------------------------
+                | Proteger grabaciones activas
+                |--------------------------------------------------------------------------
+                */
+
+                if (
+                    $sourceChanged
+                    && ($existing['record'] ?? false)
+                ) {
+                    throw new RuntimeException(
+                        'No se puede cambiar la fuente de un stream '
+                            . 'mientras está grabando.'
+                    );
+                }
+
+                // Preservar la configuración de grabación existente.
                 unset($configuration['record']);
 
-                if (! $isHikConnect) {
+                /*
+                |--------------------------------------------------------------------------
+                | Preservar sourceOnDemand
+                |--------------------------------------------------------------------------
+                |
+                | Si cambia la fuente, aplicar la configuración nueva.
+                | Los publishers siempre utilizan sourceOnDemand=false.
+                |
+                */
+
+                if (! $isPublisher && ! $sourceChanged) {
                     unset($configuration['sourceOnDemand']);
                 }
 
@@ -190,6 +265,12 @@ class CameraStreamService
                     'No se pudo registrar el stream.'
                 );
             }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Actualizar estado
+            |--------------------------------------------------------------------------
+            */
 
             $stream->update([
                 'status' => CameraStream::STATUS_UNKNOWN,
@@ -234,9 +315,11 @@ class CameraStreamService
     public function startLive(CameraStream $stream): bool
     {
         try {
+
             $stream->loadMissing('camera.device.cloudAccount');
 
             $camera = $stream->camera;
+
             $device = $camera?->device;
 
             if (
@@ -287,7 +370,65 @@ class CameraStreamService
 
             /*
             |--------------------------------------------------------------------------
-            | Conexión directa, VPN o Dahua
+            | Registro activo Dahua
+            |--------------------------------------------------------------------------
+            */
+
+            if ($device->usesAutoRegister()) {
+
+                if (! $device->isAutoRegisterConfigured()) {
+                    throw new RuntimeException(
+                        'El dispositivo no está configurado para Registro activo.'
+                    );
+                }
+
+                $path = $this->dahuaAutoRegister
+                    ->resolvePath($stream);
+
+                $configuration = $this->mediaMTX->getPathConfig(
+                    $path
+                );
+
+                if (
+                    $stream->mediamtx_path !== $path ||
+                    $configuration === null ||
+                    ($configuration['source'] ?? null) !== 'publisher' ||
+                    ($configuration['sourceOnDemand'] ?? false)
+                ) {
+                    if (! $this->register($stream)) {
+                        return false;
+                    }
+                }
+
+                $this->dahuaAutoRegister->startStream($stream);
+
+                return true;
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Dahua P2P
+            |--------------------------------------------------------------------------
+            */
+
+            if ($device->usesDahuaP2p()) {
+
+                if (! config('p2p.enabled')) {
+                    throw new RuntimeException(
+                        'El servicio P2P está deshabilitado.'
+                    );
+                }
+
+                if (! $device->isP2pConnected()) {
+                    throw new RuntimeException(
+                        'El dispositivo P2P no está conectado.'
+                    );
+                }
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Conexión directa, VPN o Dahua P2P
             |--------------------------------------------------------------------------
             */
 
@@ -297,10 +438,13 @@ class CameraStreamService
                 );
             }
 
+            $configuration = $this->mediaMTX->getPathConfig(
+                $stream->mediamtx_path
+            );
+
             if (
-                $this->mediaMTX->getPathConfig(
-                    $stream->mediamtx_path
-                ) === null
+                $configuration === null ||
+                ($configuration['source'] ?? null) === 'publisher'
             ) {
                 return $this->register($stream);
             }
@@ -327,10 +471,29 @@ class CameraStreamService
     public function unregister(CameraStream $stream): bool
     {
         try {
+
             $stream->loadMissing('camera.device');
 
             if (blank($stream->mediamtx_path)) {
                 return true;
+            }
+
+            $device = $stream->camera?->device;
+
+            /*
+            |--------------------------------------------------------------------------
+            | Proteger grabaciones activas
+            |--------------------------------------------------------------------------
+            */
+
+            $configuration = $this->mediaMTX->getPathConfig(
+                $stream->mediamtx_path
+            );
+
+            if ($configuration['record'] ?? false) {
+                throw new RuntimeException(
+                    'No se puede eliminar un stream mientras está grabando.'
+                );
             }
 
             /*
@@ -339,7 +502,7 @@ class CameraStreamService
             |--------------------------------------------------------------------------
             */
 
-            if ($stream->camera?->device?->usesHikConnect()) {
+            if ($device?->usesHikConnect()) {
 
                 if (! $this->hikConnect->stopStream($stream)) {
                     throw new RuntimeException(
@@ -350,15 +513,33 @@ class CameraStreamService
 
             /*
             |--------------------------------------------------------------------------
+            | Detener worker Dahua Auto Register
+            |--------------------------------------------------------------------------
+            */
+
+            if ($device?->usesAutoRegister()) {
+
+                if (! $this->dahuaAutoRegister->stopStream($stream)) {
+                    throw new RuntimeException(
+                        'No se pudo detener el stream de Registro activo.'
+                    );
+                }
+            }
+
+            /*
+            |--------------------------------------------------------------------------
             | Eliminar ruta MediaMTX
             |--------------------------------------------------------------------------
             */
 
-            $deleted = $this->mediaMTX->deletePath(
-                $stream->mediamtx_path
-            );
+            $deleted = $configuration === null
+                ? true
+                : $this->mediaMTX->deletePath(
+                    $stream->mediamtx_path
+                );
 
             if ($deleted) {
+
                 $stream->update([
                     'status' => CameraStream::STATUS_UNKNOWN,
                     'last_error' => null,
@@ -385,6 +566,7 @@ class CameraStreamService
     public function refreshStatus(CameraStream $stream): bool
     {
         try {
+
             if (blank($stream->mediamtx_path)) {
                 return false;
             }
@@ -395,8 +577,15 @@ class CameraStreamService
 
             if (! ($path['ready'] ?? false)) {
 
-                // Un stream bajo demanda puede estar inactivo
-                // sin que la cámara esté desconectada.
+                /*
+                |--------------------------------------------------------------------------
+                | Stream bajo demanda
+                |--------------------------------------------------------------------------
+                |
+                | Un stream puede estar inactivo sin que la cámara
+                | o el dispositivo estén desconectados.
+                |
+                */
 
                 $stream->update([
                     'status' => CameraStream::STATUS_UNKNOWN,
@@ -438,6 +627,7 @@ class CameraStreamService
                         'MJPEG',
                     ], true)
                 ) {
+
                     $data['video_codec'] = $codec;
 
                     $data['width'] =
@@ -463,7 +653,9 @@ class CameraStreamService
                         'LPCM',
                     ], true)
                 ) {
+
                     $data['has_audio'] = true;
+
                     $data['audio_codec'] = $codec;
                 }
             }
@@ -496,6 +688,7 @@ class CameraStreamService
         }
 
         try {
+
             return $this->mediaMTX->isReady(
                 $stream->mediamtx_path
             );

@@ -1218,18 +1218,37 @@ class Devices extends Component
                 ]);
             }
 
+            /*
+|--------------------------------------------------------------------------
+| Migrar dispositivo a Registro activo
+|--------------------------------------------------------------------------
+*/
+
             if (
-                ($isAutoRegister || $device->usesAutoRegister())
+                $isAutoRegister
+                && ! $device->usesAutoRegister()
+            ) {
+                app(DeviceSyncService::class)
+                    ->validateAutoRegisterMigration($device);
+            }
+
+            /*
+|--------------------------------------------------------------------------
+| Proteger cambio desde Registro activo
+|--------------------------------------------------------------------------
+*/
+
+            if (
+                $device->usesAutoRegister()
                 && (
-                    $device->connection_type !== $this->connectionType
+                    ! $isAutoRegister
                     || $device->brand !== $this->brand
                 )
-                && $device->cameras()->exists()
             ) {
                 throw ValidationException::withMessages([
                     'connectionType' =>
-                    'La migración de cámaras existentes hacia o desde '
-                        . 'Registro activo todavía no está disponible.',
+                    'El cambio desde Registro activo hacia otra conexión '
+                        . 'todavía no está disponible.',
                 ]);
             }
 
@@ -1298,11 +1317,47 @@ class Devices extends Component
         |
         */
 
+        /*
+|--------------------------------------------------------------------------
+| Sincronizar dispositivo Registro activo
+|--------------------------------------------------------------------------
+*/
+
         if ($device->usesAutoRegister()) {
 
-            $message .= ' ID de registro activo: '
-                . $device->auto_register_id
-                . '.';
+            try {
+
+                app(DeviceSyncService::class)->sync($device);
+
+                $message .= ' Cámaras sincronizadas con MediaMTX.';
+
+                $message .= ' ID de registro activo: '
+                    . $device->auto_register_id
+                    . '.';
+            } catch (Throwable $exception) {
+
+                $device->update([
+                    'status' => Device::STATUS_UNKNOWN,
+                    'last_error' =>
+                    'Error de sincronización de Registro activo.',
+                ]);
+
+                $this->dispatch('devices-updated');
+
+                $this->password = '';
+                $this->username = '';
+
+                $this->deviceId = $device->id;
+
+                $this->addError(
+                    'connectionType',
+                    'El dispositivo fue guardado, pero no se pudieron '
+                        . 'sincronizar todas sus cámaras con MediaMTX. '
+                        . 'Podés volver a guardar para reintentar.'
+                );
+
+                return;
+            }
 
             $this->closeModal();
 
@@ -1312,7 +1367,6 @@ class Devices extends Component
 
             return;
         }
-
         if ($device->usesP2p()) {
 
             $message .= ' Utilizá el botón Conectar P2P para iniciar la conexión.';

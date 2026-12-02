@@ -3,14 +3,148 @@
 namespace App\Services\Cameras;
 
 use App\Models\Device;
+use App\Services\MediaMTX\MediaMTXService;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
+use Throwable;
 
 class DeviceSyncService
 {
     public function __construct(
         private CameraService $cameraService,
-        private CameraStreamService $streamService
+        private CameraStreamService $streamService,
+        private MediaMTXService $mediaMTX
     ) {}
+
+    /*
+    |--------------------------------------------------------------------------
+    | Validar cambio a Registro activo
+    |--------------------------------------------------------------------------
+    */
+
+    public function validateAutoRegisterMigration(Device $device): void
+    {
+        if (! $device->isDahua()) {
+            throw ValidationException::withMessages([
+                'connectionType' =>
+                'Registro activo solamente está disponible para Dahua.',
+            ]);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Verificar conexión P2P anterior
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $device->p2p_container_name ||
+            $device->p2p_local_port ||
+            $device->p2p_desired_connected ||
+            $device->isP2pConnecting() ||
+            $device->isP2pConnected()
+        ) {
+            throw ValidationException::withMessages([
+                'connectionType' =>
+                'Primero debe detenerse y liberarse la conexión P2P.',
+            ]);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Obtener cámaras existentes
+        |--------------------------------------------------------------------------
+        */
+
+        $cameras = $device->cameras()
+            ->with('streams')
+            ->get();
+
+        try {
+
+            foreach ($cameras as $camera) {
+
+                /*
+                |--------------------------------------------------------------------------
+                | Verificar grabaciones activas
+                |--------------------------------------------------------------------------
+                */
+
+                if ($camera->isRecording()) {
+                    throw ValidationException::withMessages([
+                        'connectionType' =>
+                        'La cámara ' . $camera->name
+                            . ' tiene una grabación activa.',
+                    ]);
+                }
+
+                foreach ($camera->streams as $stream) {
+
+                    /*
+                    |--------------------------------------------------------------------------
+                    | Validar tipo de stream
+                    |--------------------------------------------------------------------------
+                    */
+
+                    if (
+                        $camera->is_active &&
+                        $stream->is_active &&
+                        ! in_array(
+                            $stream->type,
+                            ['main', 'sub'],
+                            true
+                        )
+                    ) {
+                        throw ValidationException::withMessages([
+                            'connectionType' =>
+                            'La cámara ' . $camera->name
+                                . ' tiene un tipo de stream no compatible '
+                                . 'con Registro activo.',
+                        ]);
+                    }
+
+                    /*
+                    |--------------------------------------------------------------------------
+                    | Verificar configuración MediaMTX
+                    |--------------------------------------------------------------------------
+                    */
+
+                    if (blank($stream->mediamtx_path)) {
+                        continue;
+                    }
+
+                    $configuration = $this->mediaMTX
+                        ->getPathConfig(
+                            $stream->mediamtx_path
+                        );
+
+                    if ($configuration['record'] ?? false) {
+                        throw ValidationException::withMessages([
+                            'connectionType' =>
+                            'La cámara ' . $camera->name
+                                . ' tiene una grabación habilitada en MediaMTX.',
+                        ]);
+                    }
+                }
+            }
+        } catch (ValidationException $exception) {
+
+            throw $exception;
+        } catch (Throwable $exception) {
+
+            throw ValidationException::withMessages([
+                'connectionType' =>
+                'No se pudo verificar el estado de las cámaras '
+                    . 'en MediaMTX. No se realizó el cambio de conexión.',
+            ]);
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Sincronizar dispositivo
+    |--------------------------------------------------------------------------
+    */
 
     public function sync(Device $device): void
     {
@@ -31,11 +165,32 @@ class DeviceSyncService
 
         /*
         |--------------------------------------------------------------------------
-        | Validar conexión P2P
+        | Registro activo Dahua
         |--------------------------------------------------------------------------
         */
 
-        if ($device->usesP2p()) {
+        if ($device->usesAutoRegister()) {
+
+            if (! $device->isAutoRegisterConfigured()) {
+                throw new RuntimeException(
+                    'La configuración de Registro activo está incompleta.'
+                );
+            }
+
+            $this->generateMissingCameras($device);
+
+            $this->syncStreams($device);
+
+            return;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validar conexión Dahua P2P
+        |--------------------------------------------------------------------------
+        */
+
+        if ($device->usesDahuaP2p()) {
 
             if (! config('p2p.enabled')) {
                 return;
@@ -56,6 +211,28 @@ class DeviceSyncService
                     'El dispositivo P2P no tiene un contenedor asignado.'
                 );
             }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validar Hik-Connect
+        |--------------------------------------------------------------------------
+        */
+
+        if ($device->usesHikConnect()) {
+
+            if (! $device->isHikConnectConfigured()) {
+                throw new RuntimeException(
+                    'La configuración de Hik-Connect está incompleta.'
+                );
+            }
+
+            // Hik-Connect importa únicamente los canales seleccionados.
+            // No generar automáticamente los canales restantes.
+
+            $this->syncStreams($device);
+
+            return;
         }
 
         /*
