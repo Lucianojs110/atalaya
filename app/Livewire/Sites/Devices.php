@@ -1083,6 +1083,35 @@ class Devices extends Component
                     'Ingresá la contraseña del dispositivo.';
             }
 
+            if ($isAutoRegister) {
+
+                if (strlen((string) $username) > 63) {
+
+                    $errors['username'] =
+                        'El usuario no puede superar los 63 bytes.';
+                }
+
+                if (strlen((string) $password) > 63) {
+
+                    $errors['password'] =
+                        'La contraseña no puede superar los 63 bytes.';
+                }
+
+                if ($device?->usesAutoRegister()) {
+
+                    $credentialsChanged =
+                        $username !== $device->username ||
+                        $password !== $device->password;
+
+                    if ($credentialsChanged && $device->is_active) {
+
+                        $errors['password'] =
+                            'Primero desactivá y sincronizá el dispositivo '
+                            . 'antes de modificar sus credenciales.';
+                    }
+                }
+            }
+
             if ($errors !== []) {
                 throw ValidationException::withMessages($errors);
             }
@@ -1654,9 +1683,14 @@ class Devices extends Component
     |--------------------------------------------------------------------------
     */
 
-    public function refreshP2pStatus(): void
+    public function refreshDeviceStatus(): void
     {
         $this->getSite();
+    }
+
+    public function refreshP2pStatus(): void
+    {
+        $this->refreshDeviceStatus();
     }
     /*
     |--------------------------------------------------------------------------
@@ -1750,6 +1784,137 @@ class Devices extends Component
             'device-success',
             'Solicitud de liberación P2P enviada.'
         );
+
+        $this->dispatch('devices-updated');
+    }
+
+
+    /*
+|--------------------------------------------------------------------------
+| Obtener dispositivo Registro activo
+|--------------------------------------------------------------------------
+*/
+
+    protected function getAutoRegisterDevice(
+        int $deviceId
+    ): Device {
+
+        $site = $this->getSite();
+
+        $device = $site->devices()
+            ->findOrFail($deviceId);
+
+        $this->authorize('update', $device);
+
+        if (! $device->usesDahuaAutoRegister()) {
+
+            throw ValidationException::withMessages([
+                'connectionType' =>
+                'El dispositivo no utiliza Registro activo.',
+            ]);
+        }
+
+        return $device;
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Sincronizar Registro activo
+|--------------------------------------------------------------------------
+*/
+
+    public function syncAutoRegister(int $deviceId): void
+    {
+        $device = $this->getAutoRegisterDevice($deviceId);
+
+        if (! $device->is_active) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo está desactivado.'
+            );
+
+            return;
+        }
+
+        try {
+
+            app(DeviceSyncService::class)->sync($device);
+
+            $device->refresh();
+
+            $message = $device->isOnline()
+                ? 'Dispositivo conectado correctamente.'
+                : 'Dispositivo autorizado. Esperando conexión del DVR.';
+
+            session()->flash(
+                'device-success',
+                $message
+            );
+        } catch (Throwable $exception) {
+
+            session()->flash(
+                'device-error',
+                'No se pudo sincronizar el dispositivo con Dahua SDK.'
+            );
+        }
+
+        $this->dispatch('devices-updated');
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Consultar estado Registro activo
+|--------------------------------------------------------------------------
+*/
+
+    public function checkAutoRegister(int $deviceId): void
+    {
+        $device = $this->getAutoRegisterDevice($deviceId);
+
+        if (! $device->is_active) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo está desactivado.'
+            );
+
+            return;
+        }
+
+        try {
+
+            $response = app(DeviceSyncService::class)
+                ->refreshAutoRegisterStatus($device);
+
+            $message = match ($response['status'] ?? null) {
+
+                'online' => 'El dispositivo está conectado.',
+
+                'waiting' => 'Esperando conexión del DVR.',
+
+                'connecting' => 'El DVR está intentando conectarse.',
+
+                'offline' => 'El dispositivo está desconectado.',
+
+                'error' => 'El SDK informó un error de conexión.',
+
+                default => 'Estado del dispositivo desconocido.',
+            };
+
+            session()->flash(
+                ($response['status'] ?? null) === 'error'
+                    ? 'device-error'
+                    : 'device-success',
+                $message
+            );
+        } catch (Throwable $exception) {
+
+            session()->flash(
+                'device-error',
+                'No se pudo consultar el estado del dispositivo.'
+            );
+        }
 
         $this->dispatch('devices-updated');
     }

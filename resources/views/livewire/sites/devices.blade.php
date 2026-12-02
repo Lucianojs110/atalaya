@@ -137,7 +137,7 @@
 
         {{-- Listado de dispositivos --}}
 
-        <div @if (!$showModal && $devices->contains(fn($device) => $device->usesP2p())) wire:poll.5s.visible="refreshP2pStatus" @endif>
+        <div @if (!$showModal && $devices->contains(fn($device) => $device->usesP2p() || $device->usesAutoRegister())) wire:poll.5s.visible="refreshDeviceStatus" @endif>
 
             @if ($devices->isNotEmpty())
 

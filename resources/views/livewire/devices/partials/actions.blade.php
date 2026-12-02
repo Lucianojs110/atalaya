@@ -2,6 +2,22 @@
 
     <div class="flex flex-wrap items-center gap-1">
 
+        {{-- ACCIONES REGISTRO ACTIVO DAHUA --}}
+
+        @if ($device->usesDahuaAutoRegister())
+            @if ($device->is_active)
+                {{-- Autorizar y sincronizar --}}
+
+                <flux:button variant="ghost" size="sm" icon="arrow-path" title="Sincronizar Registro activo"
+                    wire:click="syncAutoRegister({{ $device->id }})" wire:loading.attr="disabled" />
+
+                {{-- Consultar estado --}}
+
+                <flux:button variant="ghost" size="sm" icon="signal" title="Comprobar Registro activo"
+                    wire:click="checkAutoRegister({{ $device->id }})" wire:loading.attr="disabled" />
+            @endif
+        @endif
+
         {{-- ACCIONES EXCLUSIVAS DAHUA P2P --}}
 
         @if ($device->usesDahuaP2p())
@@ -10,8 +26,8 @@
                 {{-- Conectar o reconectar --}}
 
                 @if (in_array($device->p2p_status, ['disconnected', 'error']))
-                    <flux:button variant="primary" size="sm" icon="play" wire:click="connectP2p({{ $device->id }})"
-                        wire:loading.attr="disabled">
+                    <flux:button variant="primary" size="sm" icon="play"
+                        wire:click="connectP2p({{ $device->id }})" wire:loading.attr="disabled">
 
                         {{ $device->p2p_status === 'error' ? 'Reconectar' : 'Conectar' }}
 

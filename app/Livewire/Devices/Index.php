@@ -16,6 +16,8 @@ use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
 use App\Jobs\P2p\ReleaseP2pDeviceJob;
+use App\Services\Cameras\DeviceSyncService;
+use Throwable;
 
 #[Layout('components.layouts.app')]
 class Index extends Component
@@ -152,6 +154,22 @@ class Index extends Component
                     'p2p_status',
                     Device::P2P_CONNECTED
                 )
+                ->count(),
+
+            'auto_register_total' => (clone $query)
+                ->where(
+                    'connection_type',
+                    Device::CONNECTION_AUTO_REGISTER
+                )
+                ->count(),
+
+            'auto_register_connected' => (clone $query)
+                ->active()
+                ->where(
+                    'connection_type',
+                    Device::CONNECTION_AUTO_REGISTER
+                )
+                ->online()
                 ->count(),
         ];
     }
@@ -364,6 +382,149 @@ class Index extends Component
 
         $this->dispatch('devices-updated');
     }
+
+    /*
+|--------------------------------------------------------------------------
+| Obtener dispositivo Registro activo
+|--------------------------------------------------------------------------
+*/
+
+    protected function getAutoRegisterDevice(int $deviceId): Device
+    {
+        $device = $this->availableDevices()
+            ->findOrFail($deviceId);
+
+        $this->authorize('update', $device);
+
+        if (! $device->usesDahuaAutoRegister()) {
+
+            throw ValidationException::withMessages([
+                'connectionType' =>
+                'El dispositivo no utiliza Registro activo.',
+            ]);
+        }
+
+        return $device;
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Sincronizar Registro activo
+|--------------------------------------------------------------------------
+*/
+
+    public function syncAutoRegister(int $deviceId): void
+    {
+        $device = $this->getAutoRegisterDevice($deviceId);
+
+        if (! $device->is_active) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo está desactivado.'
+            );
+
+            return;
+        }
+
+        try {
+
+            app(DeviceSyncService::class)->sync($device);
+
+            $device->refresh();
+
+            if ($device->status === Device::STATUS_ERROR) {
+
+                session()->flash(
+                    'device-error',
+                    'El SDK informó un error de conexión.'
+                );
+            } else {
+
+                $message = $device->isOnline()
+                    ? 'Dispositivo conectado correctamente.'
+                    : 'Dispositivo autorizado. Esperando conexión del DVR.';
+
+                session()->flash(
+                    'device-success',
+                    $message
+                );
+            }
+        } catch (Throwable $exception) {
+
+            session()->flash(
+                'device-error',
+                'No se pudo sincronizar el dispositivo con Dahua SDK.'
+            );
+        }
+
+        $this->dispatch('devices-updated');
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Comprobar Registro activo
+|--------------------------------------------------------------------------
+*/
+
+    public function checkAutoRegister(int $deviceId): void
+    {
+        $device = $this->getAutoRegisterDevice($deviceId);
+
+        if (! $device->is_active) {
+
+            session()->flash(
+                'device-error',
+                'El dispositivo está desactivado.'
+            );
+
+            return;
+        }
+
+        try {
+
+            $response = app(DeviceSyncService::class)
+                ->refreshAutoRegisterStatus($device);
+
+            $status = $response['status'] ?? null;
+
+            $message = match ($status) {
+
+                'online' =>
+                'El dispositivo está conectado.',
+
+                'waiting' =>
+                'Esperando conexión del DVR.',
+
+                'connecting' =>
+                'El DVR está intentando conectarse.',
+
+                'offline' =>
+                'El dispositivo está desconectado.',
+
+                'error' =>
+                'El SDK informó un error de conexión.',
+
+                default =>
+                'Estado del dispositivo desconocido.',
+            };
+
+            session()->flash(
+                $status === 'error'
+                    ? 'device-error'
+                    : 'device-success',
+                $message
+            );
+        } catch (Throwable $exception) {
+
+            session()->flash(
+                'device-error',
+                'No se pudo consultar el estado del dispositivo.'
+            );
+        }
+
+        $this->dispatch('devices-updated');
+    }
     /*
     |--------------------------------------------------------------------------
     | Editar dispositivo
@@ -398,11 +559,15 @@ class Index extends Component
     | Actualizar listado
     |--------------------------------------------------------------------------
     */
-
     #[On('devices-updated')]
-    public function refreshP2pStatus(): void
+    public function refreshDeviceStatus(): void
     {
         // Livewire vuelve a ejecutar render().
+    }
+
+    public function refreshP2pStatus(): void
+    {
+        $this->refreshDeviceStatus();
     }
 
     /*
@@ -414,7 +579,11 @@ class Index extends Component
     public function render()
     {
         $query = $this->availableDevices()
-            ->with(['site', 'gateway'])
+            ->with([
+                'site',
+                'gateway',
+                'cloudAccount',
+            ])
             ->withCount('cameras');
 
         $search = trim($this->search);

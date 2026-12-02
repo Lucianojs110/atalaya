@@ -215,12 +215,24 @@ class MediaMTXService
 
     public function stopRecording(string $name): bool
     {
+        $configuration = $this->getPathConfig($name);
+
+        if ($configuration === null) {
+            return false;
+        }
+
+        $isPublisher =
+            ($configuration['source'] ?? null) === 'publisher';
+
         return $this->updatePath($name, [
             'record' => false,
-            'sourceOnDemand' => config(
-                'mediamtx.stream.source_on_demand',
-                true
-            ),
+
+            'sourceOnDemand' => $isPublisher
+                ? false
+                : config(
+                    'mediamtx.stream.source_on_demand',
+                    true
+                ),
         ]);
     }
 

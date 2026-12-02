@@ -3,6 +3,7 @@
 namespace App\Services\Cameras;
 
 use App\Models\Device;
+use App\Services\AutoRegister\DahuaAutoRegisterService;
 use App\Services\MediaMTX\MediaMTXService;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -13,7 +14,8 @@ class DeviceSyncService
     public function __construct(
         private CameraService $cameraService,
         private CameraStreamService $streamService,
-        private MediaMTXService $mediaMTX
+        private MediaMTXService $mediaMTX,
+        private DahuaAutoRegisterService $autoRegisterService
     ) {}
 
     /*
@@ -50,12 +52,6 @@ class DeviceSyncService
             ]);
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Obtener cámaras existentes
-        |--------------------------------------------------------------------------
-        */
-
         $cameras = $device->cameras()
             ->with('streams')
             ->get();
@@ -63,12 +59,6 @@ class DeviceSyncService
         try {
 
             foreach ($cameras as $camera) {
-
-                /*
-                |--------------------------------------------------------------------------
-                | Verificar grabaciones activas
-                |--------------------------------------------------------------------------
-                */
 
                 if ($camera->isRecording()) {
                     throw ValidationException::withMessages([
@@ -79,12 +69,6 @@ class DeviceSyncService
                 }
 
                 foreach ($camera->streams as $stream) {
-
-                    /*
-                    |--------------------------------------------------------------------------
-                    | Validar tipo de stream
-                    |--------------------------------------------------------------------------
-                    */
 
                     if (
                         $camera->is_active &&
@@ -102,12 +86,6 @@ class DeviceSyncService
                                 . 'con Registro activo.',
                         ]);
                     }
-
-                    /*
-                    |--------------------------------------------------------------------------
-                    | Verificar configuración MediaMTX
-                    |--------------------------------------------------------------------------
-                    */
 
                     if (blank($stream->mediamtx_path)) {
                         continue;
@@ -160,6 +138,23 @@ class DeviceSyncService
 
             $this->unregisterStreams($device);
 
+            if ($device->usesAutoRegister()) {
+
+                if (! $this->autoRegisterService
+                    ->unregisterDevice($device)) {
+
+                    throw new RuntimeException(
+                        'No se pudo desregistrar el dispositivo del SDK.'
+                    );
+                }
+
+                $device->update([
+                    'status' => Device::STATUS_OFFLINE,
+                    'last_checked_at' => now(),
+                    'last_error' => null,
+                ]);
+            }
+
             return;
         }
 
@@ -171,15 +166,7 @@ class DeviceSyncService
 
         if ($device->usesAutoRegister()) {
 
-            if (! $device->isAutoRegisterConfigured()) {
-                throw new RuntimeException(
-                    'La configuración de Registro activo está incompleta.'
-                );
-            }
-
-            $this->generateMissingCameras($device);
-
-            $this->syncStreams($device);
+            $this->syncAutoRegister($device);
 
             return;
         }
@@ -254,6 +241,147 @@ class DeviceSyncService
 
     /*
     |--------------------------------------------------------------------------
+    | Sincronizar Registro activo Dahua
+    |--------------------------------------------------------------------------
+    */
+
+    protected function syncAutoRegister(Device $device): void
+    {
+        if (! $device->isAutoRegisterConfigured()) {
+
+            throw new RuntimeException(
+                'La configuración de Registro activo está incompleta.'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Autorizar dispositivo en el servicio Python
+        |--------------------------------------------------------------------------
+        */
+
+        try {
+
+            $response = $this->autoRegisterService
+                ->registerDevice($device);
+
+            $this->updateAutoRegisterStatus(
+                $device,
+                $response
+            );
+        } catch (Throwable $exception) {
+
+            $device->update([
+                'status' => Device::STATUS_ERROR,
+                'last_checked_at' => now(),
+                'last_error' =>
+                'No se pudo autorizar el dispositivo en Dahua SDK.',
+            ]);
+
+            throw new RuntimeException(
+                'No se pudo registrar el dispositivo en Dahua SDK.'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Generar cámaras y configurar MediaMTX
+        |--------------------------------------------------------------------------
+        */
+
+        $this->generateMissingCameras($device);
+
+        $this->syncStreams($device);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Actualizar estado de Registro activo
+    |--------------------------------------------------------------------------
+    */
+
+    protected function updateAutoRegisterStatus(
+        Device $device,
+        array $response
+    ): void {
+
+        $status = match ($response['status'] ?? null) {
+
+            'online' => Device::STATUS_ONLINE,
+
+            'offline' => Device::STATUS_OFFLINE,
+
+            'error' => Device::STATUS_ERROR,
+
+            default => Device::STATUS_UNKNOWN,
+        };
+
+        $data = [
+            'status' => $status,
+            'last_checked_at' => now(),
+            'last_error' => $response['last_error'] ?? null,
+        ];
+
+        if ($status === Device::STATUS_ONLINE) {
+
+            $data['last_seen_at'] = now();
+
+            $data['last_error'] = null;
+        }
+
+        $device->update($data);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Consultar estado actual de Registro activo
+    |--------------------------------------------------------------------------
+    */
+
+    public function refreshAutoRegisterStatus(
+        Device $device
+    ): array {
+
+        $device->refresh();
+
+        if (
+            ! $device->is_active ||
+            ! $device->isAutoRegisterConfigured()
+        ) {
+
+            throw new RuntimeException(
+                'El dispositivo no tiene Registro activo habilitado.'
+            );
+        }
+
+        try {
+
+            $response = $this->autoRegisterService
+                ->deviceStatus($device);
+
+            $this->updateAutoRegisterStatus(
+                $device,
+                $response
+            );
+
+            return $response;
+        } catch (Throwable $exception) {
+
+            $device->update([
+                'status' => Device::STATUS_UNKNOWN,
+                'last_checked_at' => now(),
+                'last_error' =>
+                'No se pudo consultar el estado de Dahua SDK.',
+            ]);
+
+            throw new RuntimeException(
+                'No se pudo consultar el estado del dispositivo.'
+            );
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | Generar cámaras faltantes
     |--------------------------------------------------------------------------
     */
@@ -320,8 +448,8 @@ class DeviceSyncService
             foreach ($camera->streams as $stream) {
 
                 if (
-                    ! $camera->is_active
-                    || ! $stream->is_active
+                    ! $camera->is_active ||
+                    ! $stream->is_active
                 ) {
 
                     $success = $this->streamService

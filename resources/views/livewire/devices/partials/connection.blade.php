@@ -22,6 +22,26 @@
         Conexión bajo demanda
     </div>
 
+    {{-- DAHUA REGISTRO ACTIVO --}}
+@elseif ($device->usesDahuaAutoRegister())
+    <div class="font-medium text-blue-600 dark:text-blue-400">
+        Registro activo
+    </div>
+
+    <div class="break-all text-xs text-zinc-500">
+        ID: {{ $device->auto_register_id }}
+    </div>
+
+    @if ($device->serial_number)
+        <div class="text-xs text-zinc-500">
+            SN: {{ $device->serial_number }}
+        </div>
+    @endif
+
+    <div class="text-xs text-zinc-500">
+        Dahua NetSDK
+    </div>
+
     {{-- DAHUA P2P --}}
 @elseif ($device->usesDahuaP2p())
     <div class="font-medium text-blue-600 dark:text-blue-400">
