@@ -9,7 +9,13 @@
 
             $isAutoRegister = $brand === 'dahua' && $connectionType === 'auto_register';
 
+            $isEzviz = $brand === 'ezviz' && $connectionType === 'p2p';
+
+            $isCloudConnection = $isHikConnect || $isEzviz;
+
             $editingHikConnect = $deviceId && $isHikConnect;
+
+            $editingCloudConnection = $deviceId && $isCloudConnection;
 
             $requiresCredentials = $isDahuaP2p || $isAutoRegister;
         @endphp
@@ -40,7 +46,7 @@
 
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
-                <flux:select label="Tipo de dispositivo" wire:model.live="type" :disabled="$editingHikConnect">
+                <flux:select label="Tipo de dispositivo" wire:model.live="type" :disabled="$editingCloudConnection">
 
                     <flux:select.option value="ip_camera">
                         Cámara IP
@@ -56,7 +62,7 @@
 
                 </flux:select>
 
-                <flux:select label="Fabricante" wire:model.live="brand" :disabled="$editingHikConnect">
+                <flux:select label="Fabricante" wire:model.live="brand" :disabled="$editingCloudConnection">
 
                     <flux:select.option value="hikvision">
                         Hikvision
@@ -79,7 +85,7 @@
                 <flux:input label="Modelo" placeholder="Opcional" wire:model="model" />
 
                 <flux:input type="number" label="Cantidad de canales" min="1" max="256"
-                    wire:model="channelsCount" :disabled="$type === 'ip_camera' || $isHikConnect" />
+                    wire:model="channelsCount" :disabled="$type === 'ip_camera' || $isCloudConnection" />
 
             </div>
 
@@ -99,7 +105,7 @@
                 Configuración de conexión
             </flux:heading>
 
-            <flux:select label="Tipo de conexión" wire:model.live="connectionType" :disabled="$editingHikConnect">
+            <flux:select label="Tipo de conexión" wire:model.live="connectionType" :disabled="$editingCloudConnection">
 
                 <flux:select.option value="vpn">
                     VPN
@@ -109,7 +115,7 @@
                     Conexión directa
                 </flux:select.option>
 
-                @if ($brand === 'dahua' || ($brand === 'hikvision' && auth()->user()->isSuperAdmin()))
+                @if ($brand === 'dahua' || (in_array($brand, ['hikvision', 'ezviz'], true) && auth()->user()->isSuperAdmin()))
                     <flux:select.option value="p2p">
                         P2P Cloud
                     </flux:select.option>
@@ -555,6 +561,10 @@
                 </div>
 
                 {{-- DAHUA P2P --}}
+            @elseif ($isEzviz)
+
+                @include('livewire.devices.partials.ezviz')
+
             @elseif ($isDahuaP2p)
                 <div class="space-y-4">
 
@@ -864,7 +874,7 @@
 
         {{-- CREDENCIALES LOCALES --}}
 
-        @if (!$isHikConnect)
+        @if (!$isCloudConnection)
 
             <flux:separator />
 
@@ -919,7 +929,7 @@
             <flux:textarea label="Observaciones" placeholder="Información adicional del dispositivo..."
                 rows="3" wire:model="notes" />
 
-            <flux:switch label="Dispositivo activo" wire:model="isActive" :disabled="$editingHikConnect" />
+            <flux:switch label="Dispositivo activo" wire:model="isActive" :disabled="$editingCloudConnection" />
 
         </div>
 
@@ -994,15 +1004,16 @@
         <div class="flex justify-end gap-2">
 
             <flux:button type="button" variant="ghost" wire:click="closeModal" wire:loading.attr="disabled"
-                wire:target="save,loadCloudDevices">
+                wire:target="save,loadCloudDevices,loadEzvizDevices,loginEzviz,submitEzvizCaptcha,verifyEzvizCode">
 
                 Cancelar
 
             </flux:button>
 
             <flux:button type="submit" variant="primary" wire:loading.attr="disabled"
-                wire:target="save,loadCloudDevices"
-                :disabled="$isHikConnect && !$deviceId && (
+                wire:target="save,loadCloudDevices,loadEzvizDevices,loginEzviz,submitEzvizCaptcha,verifyEzvizCode"
+                :disabled="$isCloudConnection && !$deviceId && (
+                    ($isEzviz && $ezvizAuthStep !== 'authenticated') ||
                     !$cloudAccountId ||
                     !$serialNumber ||
                     count($selectedChannels) === 0
@@ -1012,7 +1023,7 @@
 
                     @if ($deviceId)
                         Guardar cambios
-                    @elseif ($isHikConnect)
+                    @elseif ($isCloudConnection)
                         Importar dispositivo
                     @else
                         Agregar dispositivo
@@ -1022,7 +1033,7 @@
 
                 <span wire:loading wire:target="save">
 
-                    {{ $isHikConnect && !$deviceId ? 'Importando...' : 'Guardando...' }}
+                    {{ $isCloudConnection && !$deviceId ? 'Importando...' : 'Guardando...' }}
 
                 </span>
 

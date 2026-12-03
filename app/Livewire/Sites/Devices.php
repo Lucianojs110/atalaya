@@ -5,29 +5,18 @@ namespace App\Livewire\Sites;
 use App\Models\Device;
 use App\Models\Gateway;
 use App\Models\Site;
-use App\Services\Cameras\DeviceSyncService;
+
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
+
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
-use Throwable;
-use App\Jobs\P2p\ConnectP2pDeviceJob;
-use App\Jobs\P2p\DisconnectP2pDeviceJob;
-use App\Jobs\P2p\RestartP2pDeviceJob;
-use App\Jobs\P2p\CheckP2pDeviceJob;
-use App\Jobs\P2p\ReleaseP2pDeviceJob;
-use App\Models\CloudAccount;
-use App\Services\P2p\HikConnectImportService;
-use Livewire\Attributes\Computed;
-use App\Services\Cameras\DeviceDeletionService;
-use App\Jobs\P2p\DeleteDeviceJob;
 
 use App\Livewire\Devices\Concerns\HasDeviceForm;
 use App\Livewire\Devices\Concerns\HasDeviceValidation;
 use App\Livewire\Devices\Concerns\HasCloudAccounts;
 use App\Livewire\Devices\Concerns\HasHikConnect;
+use App\Livewire\Devices\Concerns\HasEzviz;
 use App\Livewire\Devices\Concerns\HasDahuaP2p;
 use App\Livewire\Devices\Concerns\HasAutoRegister;
 use App\Livewire\Devices\Concerns\HasDeviceDeletion;
@@ -41,6 +30,7 @@ class Devices extends Component
     use HasDeviceValidation;
     use HasCloudAccounts;
     use HasHikConnect;
+    use HasEzviz;
     use HasDahuaP2p;
     use HasAutoRegister;
     use HasDeviceDeletion;
@@ -49,8 +39,16 @@ class Devices extends Component
     public ?int $siteId = null;
 
     public string $search = '';
+
     public string $filterType = '';
+
     public string $filterStatus = '';
+
+    /*
+    |--------------------------------------------------------------------------
+    | Inicialización
+    |--------------------------------------------------------------------------
+    */
 
     public function mount(Site $site): void
     {
@@ -58,6 +56,12 @@ class Devices extends Component
 
         $this->siteId = $site->id;
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Obtener instalación
+    |--------------------------------------------------------------------------
+    */
 
     protected function getSite(): Site
     {
@@ -69,6 +73,12 @@ class Devices extends Component
 
         return $site;
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Filtros
+    |--------------------------------------------------------------------------
+    */
 
     public function updatedSearch(): void
     {
@@ -85,10 +95,22 @@ class Devices extends Component
         $this->resetPage('devicesPage');
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Actualizar estado
+    |--------------------------------------------------------------------------
+    */
+
     public function refreshDeviceStatus(): void
     {
         $this->getSite();
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Renderizar componente
+    |--------------------------------------------------------------------------
+    */
 
     public function render()
     {
@@ -113,10 +135,12 @@ class Devices extends Component
         }
 
         if ($this->filterType !== '') {
+
             $query->where('type', $this->filterType);
         }
 
         if ($this->filterStatus !== '') {
+
             $query->where('status', $this->filterStatus);
         }
 
@@ -143,5 +167,4 @@ class Devices extends Component
             'gateways' => $gateways,
         ]);
     }
-
 }

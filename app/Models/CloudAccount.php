@@ -10,6 +10,7 @@ class CloudAccount extends Model
 {
     public const PROVIDER_HIKCONNECT = 'hikconnect';
     public const PROVIDER_DAHUA = 'dahua';
+    public const PROVIDER_EZVIZ = 'ezviz';
 
     protected $fillable = [
         'name',
@@ -74,6 +75,14 @@ class CloudAccount extends Model
         );
     }
 
+    public function scopeEzviz(Builder $query): Builder
+    {
+        return $query->where(
+            'provider',
+            self::PROVIDER_EZVIZ
+        );
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Métodos
@@ -88,6 +97,11 @@ class CloudAccount extends Model
     public function isDahua(): bool
     {
         return $this->provider === self::PROVIDER_DAHUA;
+    }
+
+    public function isEzviz(): bool
+    {
+        return $this->provider === self::PROVIDER_EZVIZ;
     }
 
     public function hasCredentials(): bool
@@ -122,6 +136,7 @@ class CloudAccount extends Model
         return match ($this->provider) {
             self::PROVIDER_HIKCONNECT => 'Hik-Connect',
             self::PROVIDER_DAHUA => 'Dahua P2P',
+            self::PROVIDER_EZVIZ => 'EZVIZ',
             default => ucfirst($this->provider),
         };
     }

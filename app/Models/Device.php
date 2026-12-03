@@ -44,9 +44,6 @@ class Device extends Model
     public const P2P_CONNECTED = 'connected';
     public const P2P_ERROR = 'error';
 
-
-
-
     protected $fillable = [
         'site_id',
         'gateway_id',
@@ -67,7 +64,6 @@ class Device extends Model
         'sdk_port',
         'username',
         'password',
-
 
         // P2P
         'p2p_status',
@@ -124,7 +120,6 @@ class Device extends Model
             'last_checked_at' => 'datetime',
 
             // P2P
-
             'p2p_desired_connected' => 'boolean',
             'p2p_local_port' => 'integer',
             'p2p_connected_at' => 'datetime',
@@ -236,6 +231,16 @@ class Device extends Model
             });
     }
 
+    public function scopeEzviz(Builder $query): Builder
+    {
+        return $query
+            ->where('connection_type', self::CONNECTION_P2P)
+            ->where('brand', self::BRAND_EZVIZ)
+            ->whereHas('cloudAccount', function (Builder $query) {
+                $query->ezviz()->active();
+            });
+    }
+
     public function scopeP2pConnected(Builder $query): Builder
     {
         return $query->p2p()->where(
@@ -297,6 +302,11 @@ class Device extends Model
         return $this->brand === self::BRAND_HIKVISION;
     }
 
+    public function isEzviz(): bool
+    {
+        return $this->brand === self::BRAND_EZVIZ;
+    }
+
     public function usesDirectConnection(): bool
     {
         return $this->connection_type === self::CONNECTION_DIRECT;
@@ -311,10 +321,18 @@ class Device extends Model
     {
         return $this->connection_type === self::CONNECTION_P2P;
     }
+
     public function usesHikConnect(): bool
     {
         return $this->usesP2p()
             && $this->isHikvision()
+            && $this->cloud_account_id !== null;
+    }
+
+    public function usesEzviz(): bool
+    {
+        return $this->usesP2p()
+            && $this->isEzviz()
             && $this->cloud_account_id !== null;
     }
 
@@ -332,6 +350,16 @@ class Device extends Model
             && $this->cloudAccount?->isHikConnect()
             && $this->cloudAccount?->hasCredentials();
     }
+
+    public function isEzvizConfigured(): bool
+    {
+        return $this->usesEzviz()
+            && filled($this->serial_number)
+            && $this->cloudAccount?->is_active
+            && $this->cloudAccount?->isEzviz()
+            && $this->cloudAccount?->hasCredentials();
+    }
+
     public function markOnline(): void
     {
         $this->update([

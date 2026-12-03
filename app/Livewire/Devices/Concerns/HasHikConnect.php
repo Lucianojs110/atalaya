@@ -2,32 +2,32 @@
 
 namespace App\Livewire\Devices\Concerns;
 
+use App\Models\CloudAccount;
 use App\Models\Device;
-use App\Models\Gateway;
-use App\Models\Site;
-use App\Services\Cameras\DeviceSyncService;
+use App\Services\P2p\HikConnectImportService;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Livewire\Attributes\Locked;
 use Throwable;
-use App\Jobs\P2p\ConnectP2pDeviceJob;
-use App\Jobs\P2p\DisconnectP2pDeviceJob;
-use App\Jobs\P2p\RestartP2pDeviceJob;
-use App\Jobs\P2p\CheckP2pDeviceJob;
-use App\Jobs\P2p\ReleaseP2pDeviceJob;
-use App\Models\CloudAccount;
-use App\Services\P2p\HikConnectImportService;
-use Livewire\Attributes\Computed;
-use App\Services\Cameras\DeviceDeletionService;
-use App\Jobs\P2p\DeleteDeviceJob;
 
 trait HasHikConnect
 {
+    /*
+    |--------------------------------------------------------------------------
+    | Identificar conexión Hik-Connect
+    |--------------------------------------------------------------------------
+    */
+
     public function isHikConnect(): bool
     {
         return $this->brand === Device::BRAND_HIKVISION
             && $this->connectionType === Device::CONNECTION_P2P;
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Consultar dispositivos Hik-Connect
+    |--------------------------------------------------------------------------
+    */
 
     public function loadCloudDevices(): void
     {
@@ -35,7 +35,6 @@ trait HasHikConnect
 
         abort_unless($this->isHikConnect(), 422);
 
-        // La importación se utiliza para dispositivos nuevos.
         abort_if($this->deviceId !== null, 422);
 
         $this->resetCloudDevices();
@@ -68,9 +67,13 @@ trait HasHikConnect
 
             $account = new CloudAccount([
                 'name' => trim($this->cloudAccountName),
+
                 'provider' => CloudAccount::PROVIDER_HIKCONNECT,
+
                 'username' => trim($this->cloudUsername),
+
                 'password' => $this->cloudPassword,
+
                 'is_active' => true,
             ]);
 
@@ -132,13 +135,23 @@ trait HasHikConnect
         }
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Seleccionar dispositivo Cloud
+    | Compatible con Hik-Connect y EZVIZ
+    |--------------------------------------------------------------------------
+    */
+
     public function updatedSerialNumber(): void
     {
-        if (! $this->isHikConnect() || $this->deviceId) {
+        if (
+            ! $this->usesCloudConnection()
+            || $this->deviceId
+        ) {
             return;
         }
 
-        $this->authorizeHikConnect();
+        $this->authorizeCloud();
 
         $this->cloudChannels = [];
 
@@ -151,7 +164,7 @@ trait HasHikConnect
             return;
         }
 
-        $this->name = $device['name']
+        $this->name = ($device['name'] ?? null)
             ?: $this->serialNumber;
 
         $this->cloudChannels = collect(
@@ -163,6 +176,9 @@ trait HasHikConnect
                     && (int) $channel['channel'] >= 1
                     && (int) $channel['channel'] <= 256
             )
+            ->unique(
+                fn($channel) => (int) $channel['channel']
+            )
             ->values()
             ->all();
 
@@ -170,19 +186,24 @@ trait HasHikConnect
             $this->cloudChannels
         )
             ->pluck('channel')
-            ->map(fn($channel) => (string) $channel)
+            ->map(
+                fn($channel) => (string) $channel
+            )
             ->all();
 
         $this->channelsCount = max(
             1,
-            (int) collect($this->cloudChannels)->max('channel')
+            (int) collect($this->cloudChannels)
+                ->max('channel')
         );
 
         if (
             count($this->cloudChannels) > 1
             || $this->channelsCount > 1
         ) {
+
             if ($this->type === Device::TYPE_IP_CAMERA) {
+
                 $this->type = Device::TYPE_DVR;
             }
         }
@@ -194,24 +215,52 @@ trait HasHikConnect
         ]);
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Seleccionar todos los canales Cloud
+    |--------------------------------------------------------------------------
+    */
+
     public function selectAllCloudChannels(): void
     {
-        $this->authorizeHikConnect();
+        $this->authorizeCloud();
+
+        abort_if($this->deviceId !== null, 422);
 
         $this->selectedChannels = collect(
             $this->cloudChannels
         )
             ->pluck('channel')
-            ->map(fn($channel) => (string) $channel)
+            ->map(
+                fn($channel) => (string) $channel
+            )
             ->all();
+
+        $this->resetValidation('selectedChannels');
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Deseleccionar todos los canales Cloud
+    |--------------------------------------------------------------------------
+    */
 
     public function clearCloudChannels(): void
     {
-        $this->authorizeHikConnect();
+        $this->authorizeCloud();
+
+        abort_if($this->deviceId !== null, 422);
 
         $this->selectedChannels = [];
+
+        $this->resetValidation('selectedChannels');
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Guardar dispositivo Hik-Connect
+    |--------------------------------------------------------------------------
+    */
 
     protected function saveHikConnect(): void
     {
@@ -220,10 +269,10 @@ trait HasHikConnect
         $site = $this->getSite();
 
         /*
-    |--------------------------------------------------------------------------
-    | Editar dispositivo existente
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Editar dispositivo existente
+        |--------------------------------------------------------------------------
+        */
 
         if ($this->deviceId) {
 
@@ -243,13 +292,17 @@ trait HasHikConnect
 
             $this->validate([
                 'name' => 'required|string|max:255',
+
                 'model' => 'nullable|string|max:255',
+
                 'notes' => 'nullable|string|max:5000',
             ]);
 
             $device->update([
                 'name' => trim($this->name),
+
                 'model' => $this->model ?: null,
+
                 'notes' => $this->notes ?: null,
             ]);
 
@@ -266,10 +319,10 @@ trait HasHikConnect
         }
 
         /*
-    |--------------------------------------------------------------------------
-    | Validar importación
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Validar importación
+        |--------------------------------------------------------------------------
+        */
 
         $this->validate([
             'cloudAccountId' => 'required|integer',
@@ -317,24 +370,32 @@ trait HasHikConnect
         $account = $this->getCloudAccount();
 
         /*
-    |--------------------------------------------------------------------------
-    | Importar dispositivo
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Importar dispositivo
+        |--------------------------------------------------------------------------
+        */
 
         try {
 
             $device = app(HikConnectImportService::class)
                 ->import(
                     site: $site,
+
                     account: $account,
+
                     serial: $this->serialNumber,
+
                     selectedChannels: $this->selectedChannels,
+
                     data: [
                         'name' => trim($this->name),
+
                         'type' => $this->type,
+
                         'model' => $this->model ?: null,
+
                         'is_active' => $this->isActive,
+
                         'notes' => $this->notes ?: null,
                     ]
                 );
@@ -359,7 +420,7 @@ trait HasHikConnect
 
         session()->flash(
             'device-success',
-            "Dispositivo importado correctamente. "
+            'Dispositivo importado correctamente. '
                 . "Se agregaron {$camerasCount} cámaras."
         );
     }

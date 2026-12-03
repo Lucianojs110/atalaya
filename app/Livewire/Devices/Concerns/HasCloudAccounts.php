@@ -2,27 +2,20 @@
 
 namespace App\Livewire\Devices\Concerns;
 
-use App\Models\Device;
-use App\Models\Gateway;
-use App\Models\Site;
-use App\Services\Cameras\DeviceSyncService;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
-use Livewire\Attributes\Locked;
-use Throwable;
-use App\Jobs\P2p\ConnectP2pDeviceJob;
-use App\Jobs\P2p\DisconnectP2pDeviceJob;
-use App\Jobs\P2p\RestartP2pDeviceJob;
-use App\Jobs\P2p\CheckP2pDeviceJob;
-use App\Jobs\P2p\ReleaseP2pDeviceJob;
 use App\Models\CloudAccount;
-use App\Services\P2p\HikConnectImportService;
+use App\Models\Device;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
-use App\Services\Cameras\DeviceDeletionService;
-use App\Jobs\P2p\DeleteDeviceJob;
+use Livewire\Attributes\Locked;
 
 trait HasCloudAccounts
 {
+    /*
+    |--------------------------------------------------------------------------
+    | Propiedades compartidas
+    |--------------------------------------------------------------------------
+    */
+
     public $cloudAccountId = null;
 
     public bool $newCloudAccount = false;
@@ -41,6 +34,40 @@ trait HasCloudAccounts
 
     public array $selectedChannels = [];
 
+    /*
+    |--------------------------------------------------------------------------
+    | Identificar proveedor Cloud
+    |--------------------------------------------------------------------------
+    */
+
+    protected function resolveCloudProvider(): ?string
+    {
+        if ($this->connectionType !== Device::CONNECTION_P2P) {
+            return null;
+        }
+
+        return match ($this->brand) {
+            Device::BRAND_HIKVISION =>
+            CloudAccount::PROVIDER_HIKCONNECT,
+
+            Device::BRAND_EZVIZ =>
+            CloudAccount::PROVIDER_EZVIZ,
+
+            default => null,
+        };
+    }
+
+    public function usesCloudConnection(): bool
+    {
+        return $this->resolveCloudProvider() !== null;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cuentas disponibles
+    |--------------------------------------------------------------------------
+    */
+
     #[Computed]
     public function cloudAccounts()
     {
@@ -48,18 +75,35 @@ trait HasCloudAccounts
             return collect();
         }
 
+        $provider = $this->resolveCloudProvider();
+
+        if (! $provider) {
+            return collect();
+        }
+
         return CloudAccount::query()
-            ->hikConnect()
+            ->where('provider', $provider)
             ->active()
             ->orderBy('name')
             ->get(['id', 'name']);
     }
 
-    protected function authorizeHikConnect(): void
+    /*
+    |--------------------------------------------------------------------------
+    | Autorización compartida
+    |--------------------------------------------------------------------------
+    */
+
+    protected function authorizeCloud(): void
     {
         abort_unless(
             auth()->user()->isSuperAdmin(),
             403
+        );
+
+        abort_unless(
+            $this->usesCloudConnection(),
+            422
         );
 
         $site = $this->getSite();
@@ -79,8 +123,34 @@ trait HasCloudAccounts
         }
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Autorización Hik-Connect
+    |--------------------------------------------------------------------------
+    */
+
+    protected function authorizeHikConnect(): void
+    {
+        abort_unless(
+            $this->isHikConnect(),
+            422
+        );
+
+        $this->authorizeCloud();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Reiniciar formulario Cloud
+    |--------------------------------------------------------------------------
+    */
+
     protected function resetCloudForm(): void
     {
+        if (method_exists($this, 'resetEzvizAuth')) {
+            $this->resetEzvizAuth();
+        }
+
         $this->reset([
             'cloudAccountId',
             'newCloudAccount',
@@ -91,26 +161,63 @@ trait HasCloudAccounts
             'cloudChannels',
             'selectedChannels',
         ]);
+
+        unset($this->cloudAccounts);
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Reiniciar dispositivos y canales
+    |--------------------------------------------------------------------------
+    */
 
     protected function resetCloudDevices(): void
     {
         $this->cloudDevices = [];
+
         $this->cloudChannels = [];
+
         $this->selectedChannels = [];
+
         $this->serialNumber = '';
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Cambio de cuenta
+    |--------------------------------------------------------------------------
+    */
+
     public function updatedCloudAccountId(): void
     {
+        $this->authorizeCloud();
+
+        abort_if($this->deviceId !== null, 422);
+
+        if (method_exists($this, 'resetEzvizAuth')) {
+            $this->resetEzvizAuth();
+        }
+
         $this->resetCloudDevices();
 
         $this->resetValidation();
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Agregar nueva cuenta
+    |--------------------------------------------------------------------------
+    */
+
     public function toggleNewCloudAccount(): void
     {
-        $this->authorizeHikConnect();
+        $this->authorizeCloud();
+
+        abort_if($this->deviceId !== null, 422);
+
+        if (method_exists($this, 'resetEzvizAuth')) {
+            $this->resetEzvizAuth();
+        }
 
         $this->newCloudAccount = ! $this->newCloudAccount;
 
@@ -127,19 +234,38 @@ trait HasCloudAccounts
         $this->resetValidation();
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Obtener cuenta seleccionada
+    |--------------------------------------------------------------------------
+    */
+
     protected function getCloudAccount(): CloudAccount
     {
-        $this->authorizeHikConnect();
+        $this->authorizeCloud();
+
+        $provider = $this->resolveCloudProvider();
 
         $account = CloudAccount::query()
-            ->hikConnect()
+            ->where('provider', $provider)
             ->active()
             ->find($this->cloudAccountId);
 
         if (! $account) {
+
+            $providerLabel = match ($provider) {
+                CloudAccount::PROVIDER_HIKCONNECT =>
+                'Hik-Connect',
+
+                CloudAccount::PROVIDER_EZVIZ =>
+                'EZVIZ',
+
+                default => 'Cloud',
+            };
+
             throw ValidationException::withMessages([
                 'cloudAccountId' =>
-                'Seleccioná una cuenta Hik-Connect válida.',
+                "Seleccioná una cuenta {$providerLabel} válida.",
             ]);
         }
 

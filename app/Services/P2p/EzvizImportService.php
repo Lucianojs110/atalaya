@@ -1,0 +1,340 @@
+<?php
+
+namespace App\Services\P2p;
+
+use App\Models\Camera;
+use App\Models\CameraStream;
+use App\Models\CloudAccount;
+use App\Models\Device;
+use App\Models\Site;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class EzvizImportService
+{
+    public function __construct(
+        private EzvizService $ezviz
+    ) {}
+
+    /*
+    |--------------------------------------------------------------------------
+    | Consultar dispositivos disponibles
+    |--------------------------------------------------------------------------
+    */
+
+    public function listDevices(CloudAccount $account): array
+    {
+        return $this->ezviz->listDevices($account);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Importar dispositivo y cámaras
+    |--------------------------------------------------------------------------
+    */
+
+    public function import(
+        Site $site,
+        CloudAccount $account,
+        string $serial,
+        array $selectedChannels,
+        array $data
+    ): Device {
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validar cuenta EZVIZ
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            ! $account->exists
+            || ! $account->isEzviz()
+            || ! $account->is_active
+            || ! $account->hasCredentials()
+        ) {
+            throw ValidationException::withMessages([
+                'cloudAccountId' =>
+                'La cuenta EZVIZ no está configurada correctamente.',
+            ]);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Consultar información desde EZVIZ
+        |--------------------------------------------------------------------------
+        */
+
+        $devices = $this->listDevices($account);
+
+        $remoteDevice = collect($devices)
+            ->firstWhere('serial', $serial);
+
+        if (! $remoteDevice) {
+            throw ValidationException::withMessages([
+                'serialNumber' =>
+                'El dispositivo no pertenece a la cuenta EZVIZ.',
+            ]);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validar canales seleccionados
+        |--------------------------------------------------------------------------
+        */
+
+        $selectedChannels = array_values(
+            array_unique(
+                array_map('intval', $selectedChannels)
+            )
+        );
+
+        $availableChannels = collect(
+            $remoteDevice['channels'] ?? []
+        )->filter(
+            fn($channel) =>
+            isset($channel['channel'])
+                && (int) $channel['channel'] >= 1
+                && (int) $channel['channel'] <= 256
+        )->unique(
+            fn($channel) => (int) $channel['channel']
+        )->values();
+
+        $channels = $availableChannels
+            ->filter(
+                fn($channel) => in_array(
+                    (int) $channel['channel'],
+                    $selectedChannels,
+                    true
+                )
+            )
+            ->values();
+
+        if ($channels->isEmpty()) {
+            throw ValidationException::withMessages([
+                'selectedChannels' =>
+                'Seleccioná al menos una cámara disponible.',
+            ]);
+        }
+
+        if ($channels->count() !== count($selectedChannels)) {
+            throw ValidationException::withMessages([
+                'selectedChannels' =>
+                'Uno o más canales seleccionados no están disponibles.',
+            ]);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validar tipo de dispositivo
+        |--------------------------------------------------------------------------
+        */
+
+        $type = $data['type'] ?? Device::TYPE_IP_CAMERA;
+
+        if (! in_array($type, [
+            Device::TYPE_IP_CAMERA,
+            Device::TYPE_DVR,
+            Device::TYPE_NVR,
+        ], true)) {
+            throw ValidationException::withMessages([
+                'type' =>
+                'El tipo de dispositivo no es válido.',
+            ]);
+        }
+
+        if (
+            $type === Device::TYPE_IP_CAMERA
+            && $availableChannels->count() > 1
+        ) {
+            throw ValidationException::withMessages([
+                'type' =>
+                'Seleccioná DVR o NVR para un equipo multicanal.',
+            ]);
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Crear dispositivo
+        |--------------------------------------------------------------------------
+        */
+
+        return DB::transaction(function () use (
+            $site,
+            $account,
+            $serial,
+            $data,
+            $type,
+            $channels,
+            $availableChannels,
+            $remoteDevice
+        ) {
+
+            /*
+            |--------------------------------------------------------------------------
+            | Evitar dispositivos duplicados
+            |--------------------------------------------------------------------------
+            */
+
+            $existing = Device::withTrashed()
+                ->where('brand', Device::BRAND_EZVIZ)
+                ->where('serial_number', $serial)
+                ->exists();
+
+            if ($existing) {
+                throw ValidationException::withMessages([
+                    'serialNumber' =>
+                    'Este dispositivo EZVIZ ya está registrado en Atalaya.',
+                ]);
+            }
+
+            $device = $site->devices()->create([
+                'cloud_account_id' => $account->id,
+
+                'name' => ($data['name'] ?? null)
+                    ?: ($remoteDevice['name'] ?? null)
+                    ?: $serial,
+
+                'type' => $type,
+
+                'brand' => Device::BRAND_EZVIZ,
+
+                'model' => ($data['model'] ?? null)
+                    ?: ($remoteDevice['model'] ?? null),
+
+                'serial_number' => $serial,
+
+                'firmware_version' =>
+                $remoteDevice['firmware_version'] ?? null,
+
+                'connection_type' => Device::CONNECTION_P2P,
+
+                'gateway_id' => null,
+
+                'host' => null,
+
+                'local_ip' => null,
+
+                'rtsp_port' => 554,
+
+                'http_port' => 80,
+
+                'channels_count' => (int) $availableChannels
+                    ->max('channel'),
+
+                'status' => Device::STATUS_UNKNOWN,
+
+                'p2p_status' => Device::P2P_DISCONNECTED,
+
+                'p2p_desired_connected' => false,
+
+                'is_active' => $data['is_active'] ?? true,
+
+                'notes' => $data['notes'] ?? null,
+            ]);
+
+            /*
+            |--------------------------------------------------------------------------
+            | Crear cámaras
+            |--------------------------------------------------------------------------
+            */
+
+            foreach ($channels as $remoteChannel) {
+
+                $channel = (int) $remoteChannel['channel'];
+
+                $camera = $device->cameras()->create([
+                    'name' => ($remoteChannel['name'] ?? null)
+                        ?: "Canal {$channel}",
+
+                    'channel' => $channel,
+
+                    'sort_order' => $channel,
+
+                    'status' => Camera::STATUS_UNKNOWN,
+
+                    'is_active' => true,
+
+                    'has_audio' => false,
+                ]);
+
+                /*
+                |--------------------------------------------------------------------------
+                | Crear stream principal
+                |--------------------------------------------------------------------------
+                */
+
+                $this->createStream(
+                    $camera,
+                    CameraStream::TYPE_MAIN
+                );
+
+                /*
+                |--------------------------------------------------------------------------
+                | Crear stream secundario
+                |--------------------------------------------------------------------------
+                */
+
+                $this->createStream(
+                    $camera,
+                    CameraStream::TYPE_SUB
+                );
+            }
+
+            return $device;
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Crear stream EZVIZ
+    |--------------------------------------------------------------------------
+    */
+
+    protected function createStream(
+        Camera $camera,
+        string $type
+    ): CameraStream {
+
+        $isMain = $type === CameraStream::TYPE_MAIN;
+
+        $stream = $camera->streams()->make([
+            'name' => $isMain
+                ? 'Stream principal'
+                : 'Stream secundario',
+
+            'type' => $type,
+
+            'protocol' => CameraStream::PROTOCOL_RTSP,
+
+            'transport' => 'tcp',
+
+            'stream_path' => null,
+
+            'custom_url' => null,
+
+            'video_codec' => null,
+
+            'audio_codec' => null,
+
+            'has_audio' => false,
+
+            'is_default_live' => ! $isMain,
+
+            'is_default_recording' => $isMain,
+
+            'status' => CameraStream::STATUS_UNKNOWN,
+
+            'is_active' => true,
+        ]);
+
+        $stream->setRelation('camera', $camera);
+
+        $stream->mediamtx_path = $this->ezviz
+            ->resolvePath($stream);
+
+        $stream->save();
+
+        return $stream;
+    }
+}

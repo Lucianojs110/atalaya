@@ -3,32 +3,50 @@
 namespace App\Livewire\Devices\Concerns;
 
 use App\Models\Device;
-use App\Models\Gateway;
-use App\Models\Site;
-use App\Services\Cameras\DeviceSyncService;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
-use Livewire\Attributes\Locked;
-use Throwable;
-use App\Jobs\P2p\ConnectP2pDeviceJob;
-use App\Jobs\P2p\DisconnectP2pDeviceJob;
-use App\Jobs\P2p\RestartP2pDeviceJob;
-use App\Jobs\P2p\CheckP2pDeviceJob;
-use App\Jobs\P2p\ReleaseP2pDeviceJob;
-use App\Models\CloudAccount;
-use App\Services\P2p\HikConnectImportService;
-use Livewire\Attributes\Computed;
-use App\Services\Cameras\DeviceDeletionService;
-use App\Jobs\P2p\DeleteDeviceJob;
 
 trait HasDeviceValidation
 {
     protected function rules(): array
     {
         $isP2p = $this->connectionType === Device::CONNECTION_P2P;
+
         $isAutoRegister = $this->isAutoRegister();
 
         $isRemote = $isP2p || $isAutoRegister;
+
+        /*
+        |--------------------------------------------------------------------------
+        | Conexiones permitidas según fabricante
+        |--------------------------------------------------------------------------
+        */
+
+        $allowedConnections = match ($this->brand) {
+
+            Device::BRAND_DAHUA => [
+                Device::CONNECTION_DIRECT,
+                Device::CONNECTION_VPN,
+                Device::CONNECTION_P2P,
+                Device::CONNECTION_AUTO_REGISTER,
+            ],
+
+            Device::BRAND_EZVIZ => [
+                Device::CONNECTION_DIRECT,
+                Device::CONNECTION_VPN,
+                Device::CONNECTION_P2P,
+            ],
+
+            default => [
+                Device::CONNECTION_DIRECT,
+                Device::CONNECTION_VPN,
+            ],
+        };
+
+        /*
+        |--------------------------------------------------------------------------
+        | Validaciones generales
+        |--------------------------------------------------------------------------
+        */
 
         return [
             'name' => [
@@ -70,20 +88,7 @@ trait HasDeviceValidation
 
             'connectionType' => [
                 'required',
-
-                Rule::in(
-                    $this->brand === Device::BRAND_DAHUA
-                        ? [
-                            Device::CONNECTION_DIRECT,
-                            Device::CONNECTION_VPN,
-                            Device::CONNECTION_P2P,
-                            Device::CONNECTION_AUTO_REGISTER,
-                        ]
-                        : [
-                            Device::CONNECTION_DIRECT,
-                            Device::CONNECTION_VPN,
-                        ]
-                ),
+                Rule::in($allowedConnections),
             ],
 
             'gatewayId' => [
@@ -151,6 +156,12 @@ trait HasDeviceValidation
         ];
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Nombres de atributos para mensajes de validación
+    |--------------------------------------------------------------------------
+    */
+
     protected function validationAttributes(): array
     {
         return [
@@ -169,6 +180,18 @@ trait HasDeviceValidation
             'password' => 'contraseña',
             'channelsCount' => 'cantidad de canales',
             'notes' => 'observaciones',
+
+            // Cuenta Cloud
+            'cloudAccountId' => 'cuenta Cloud',
+            'cloudAccountName' => 'nombre de la cuenta',
+            'cloudUsername' => 'usuario de la cuenta',
+            'cloudPassword' => 'contraseña de la cuenta',
+            'selectedChannels' => 'canales seleccionados',
+            'selectedChannels.*' => 'canal',
+
+            // Autenticación EZVIZ
+            'ezvizCaptchaCode' => 'código CAPTCHA',
+            'ezvizVerificationCode' => 'código de verificación',
         ];
     }
 }

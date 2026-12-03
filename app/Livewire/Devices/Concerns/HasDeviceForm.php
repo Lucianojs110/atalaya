@@ -73,6 +73,7 @@ trait HasDeviceForm
             ! in_array($this->brand, [
                 Device::BRAND_DAHUA,
                 Device::BRAND_HIKVISION,
+                Device::BRAND_EZVIZ,
             ], true)
             && $this->connectionType === Device::CONNECTION_P2P
         ) {
