@@ -593,10 +593,6 @@ class Device extends Model
             return null;
         }
 
-        if ($this->id === 10) {
-            return 'atalaya-dvr-8';
-        }
-
         return 'atalaya-dvr-' . $this->id;
     }
 
