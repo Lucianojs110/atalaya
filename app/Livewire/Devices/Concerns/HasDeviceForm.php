@@ -232,10 +232,31 @@ trait HasDeviceForm
                     . 'de un dispositivo Hik-Connect existente.',
             ]);
         }
-
         if ($this->isHikConnect()) {
 
             $this->saveHikConnect();
+
+            return;
+        }
+
+        /*
+|--------------------------------------------------------------------------
+| Guardado EZVIZ
+|--------------------------------------------------------------------------
+*/
+
+        if ($device?->usesEzviz() && ! $this->isEzviz()) {
+
+            throw ValidationException::withMessages([
+                'connectionType' =>
+                'No se permite cambiar el tipo de conexión '
+                    . 'de un dispositivo EZVIZ existente.',
+            ]);
+        }
+
+        if ($this->isEzviz()) {
+
+            $this->saveEzviz();
 
             return;
         }
