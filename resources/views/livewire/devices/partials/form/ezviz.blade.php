@@ -226,25 +226,70 @@
 
             {{-- CÓDIGO DE VERIFICACIÓN --}}
 
+            {{-- CÓDIGO DE VERIFICACIÓN --}}
+
             @if ($ezvizAuthStep === 'verification_required')
+
                 <div
                     class="space-y-4 rounded-lg border border-blue-200
-                            bg-blue-50 p-4
-                            dark:border-blue-900 dark:bg-blue-950/30">
+                bg-blue-50 p-4
+                dark:border-blue-900 dark:bg-blue-950/30">
 
-                    <flux:heading>
-                        Código de verificación
-                    </flux:heading>
+                    @if ($ezvizVerificationType === 'terminal_bind')
+                        <div class="flex items-center gap-2">
 
-                    <flux:text class="text-xs">
-                        EZVIZ solicitó una verificación adicional.
-                        Ingresá el código recibido por el medio
-                        asociado a tu cuenta.
-                    </flux:text>
+                            <flux:icon.shield-check class="size-5 shrink-0 text-blue-500" />
 
-                    <flux:input label="Código de verificación" placeholder="Ingresá el código"
-                        wire:model="ezvizVerificationCode" autocomplete="one-time-code" inputmode="numeric"
-                        maxlength="8" />
+                            <flux:heading>
+                                Vincular terminal EZVIZ
+                            </flux:heading>
+
+                        </div>
+
+                        <flux:text class="text-xs">
+                            Las credenciales son correctas, pero EZVIZ requiere
+                            autorizar este terminal para acceder a las cámaras.
+                        </flux:text>
+
+                        <flux:text class="text-xs">
+                            Ingresá el código de vinculación enviado por EZVIZ
+                            al medio asociado a tu cuenta.
+                        </flux:text>
+
+                        <div
+                            class="flex items-center justify-between
+                        rounded-lg bg-white/60 p-3
+                        dark:bg-zinc-900/50">
+
+                            <flux:text class="text-xs">
+                                Estado del terminal
+                            </flux:text>
+
+                            <flux:badge color="amber" size="sm">
+                                Pendiente de vinculación
+                            </flux:badge>
+
+                        </div>
+                    @else
+                        <flux:heading>
+                            Verificación de inicio de sesión
+                        </flux:heading>
+
+                        <flux:text class="text-xs">
+                            EZVIZ solicitó una verificación adicional
+                            para iniciar sesión.
+                            Ingresá el código recibido por el medio
+                            asociado a tu cuenta.
+                        </flux:text>
+                    @endif
+
+                    <flux:input
+                        :label="$ezvizVerificationType === 'terminal_bind'
+                            ?
+                            'Código de vinculación' :
+                            'Código de verificación'"
+                        placeholder="Ingresá el código" wire:model="ezvizVerificationCode" autocomplete="one-time-code"
+                        inputmode="numeric" maxlength="8" />
 
                     <div class="flex flex-wrap justify-end gap-2">
 
@@ -259,11 +304,15 @@
                             wire:loading.attr="disabled">
 
                             <span wire:loading.remove wire:target="verifyEzvizCode">
-                                Confirmar código
+
+                                {{ $ezvizVerificationType === 'terminal_bind' ? 'Vincular terminal' : 'Confirmar código' }}
+
                             </span>
 
                             <span wire:loading wire:target="verifyEzvizCode">
+
                                 Verificando...
+
                             </span>
 
                         </flux:button>
@@ -271,6 +320,7 @@
                     </div>
 
                 </div>
+
             @endif
 
             {{-- REAUTENTICACIÓN --}}
@@ -313,8 +363,18 @@
 
                     <flux:icon.check-circle class="size-5 shrink-0 text-green-500" />
 
-                    <div class="text-sm font-medium text-green-700 dark:text-green-400">
-                        Cuenta EZVIZ autenticada
+                    <div class="space-y-1">
+
+                        <div class="text-sm font-medium text-green-700 dark:text-green-400">
+                            Cuenta EZVIZ autenticada
+                        </div>
+
+                        @if ($ezvizTerminalStatus === 'Bind')
+                            <div class="text-xs text-green-600 dark:text-green-400">
+                                Terminal vinculado correctamente.
+                            </div>
+                        @endif
+
                     </div>
 
                 </div>

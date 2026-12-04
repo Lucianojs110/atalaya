@@ -48,7 +48,7 @@ class EzvizService
         string $password,
         ?int $accountId = null
     ): array {
-        return $this->client()
+        $response = $this->client()
             ->post('/auth/login', [
                 'account_id' => $accountId,
                 'username' => $username,
@@ -56,6 +56,8 @@ class EzvizService
             ])
             ->throw()
             ->json();
+
+        return $this->validateAuthResponse($response);
     }
 
     /*
@@ -68,13 +70,15 @@ class EzvizService
         string $challengeId,
         string $captchaCode
     ): array {
-        return $this->client()
+        $response = $this->client()
             ->post('/auth/captcha', [
                 'challenge_id' => $challengeId,
                 'captcha_code' => $captchaCode,
             ])
             ->throw()
             ->json();
+
+        return $this->validateAuthResponse($response);
     }
 
     /*
@@ -87,13 +91,131 @@ class EzvizService
         string $challengeId,
         string $verificationCode
     ): array {
-        return $this->client()
+        $response = $this->client()
             ->post('/auth/verify', [
                 'challenge_id' => $challengeId,
                 'verification_code' => $verificationCode,
             ])
             ->throw()
             ->json();
+
+        return $this->validateAuthResponse($response);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Validar respuesta de autenticación
+    |--------------------------------------------------------------------------
+    */
+
+    protected function validateAuthResponse(
+        mixed $response
+    ): array {
+        if (
+            ! is_array($response)
+            || ($response['success'] ?? false) !== true
+        ) {
+            throw new RuntimeException(
+                'La autenticación EZVIZ no fue exitosa.'
+            );
+        }
+
+        $status = $response['status'] ?? null;
+
+        $terminalStatus = $response['terminal_status'] ?? null;
+
+        $verificationType = $response['verification_type'] ?? null;
+
+        $challengeId = $response['challenge_id'] ?? null;
+
+        if (! in_array($status, [
+            'captcha_required',
+            'verification_required',
+            'authenticated',
+        ], true)) {
+            throw new RuntimeException(
+                'El servicio EZVIZ devolvió un estado de autenticación inválido.'
+            );
+        }
+
+        if (
+            ! is_string($challengeId)
+            || trim($challengeId) === ''
+        ) {
+            throw new RuntimeException(
+                'El servicio EZVIZ no devolvió un identificador de autenticación válido.'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Autenticación completada
+        |--------------------------------------------------------------------------
+        */
+
+        if ($status === 'authenticated') {
+            if ($terminalStatus !== 'Bind') {
+                throw new RuntimeException(
+                    'La cuenta EZVIZ está autenticada, '
+                        . 'pero el terminal no está vinculado.'
+                );
+            }
+
+            $response['verification_type'] = null;
+
+            return $response;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Verificación de vinculación del terminal
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $terminalStatus === 'Login'
+            || $verificationType === 'terminal_bind'
+        ) {
+            if (
+                $status !== 'verification_required'
+                || $terminalStatus !== 'Login'
+                || $verificationType !== 'terminal_bind'
+            ) {
+                throw new RuntimeException(
+                    'El servicio EZVIZ devolvió un estado '
+                        . 'de vinculación inconsistente.'
+                );
+            }
+
+            return $response;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | CAPTCHA o verificación inicial del login
+        |--------------------------------------------------------------------------
+        */
+
+        if ($terminalStatus !== null) {
+            throw new RuntimeException(
+                'El servicio EZVIZ devolvió un estado '
+                    . 'de terminal inesperado.'
+            );
+        }
+
+        if (
+            $verificationType !== null
+            && $verificationType !== 'login'
+        ) {
+            throw new RuntimeException(
+                'El tipo de verificación EZVIZ no es válido.'
+            );
+        }
+
+        $response['terminal_status'] = null;
+        $response['verification_type'] = 'login';
+
+        return $response;
     }
 
     /*
@@ -117,9 +239,34 @@ class EzvizService
             ->throw()
             ->json();
 
-        if (! ($response['success'] ?? false)) {
+        if (
+            ! is_array($response)
+            || ($response['success'] ?? false) !== true
+        ) {
             throw new RuntimeException(
                 'No se pudo guardar la sesión EZVIZ.'
+            );
+        }
+
+        if (($response['status'] ?? null) !== 'authenticated') {
+            throw new RuntimeException(
+                'La sesión EZVIZ no está autenticada.'
+            );
+        }
+
+        if (($response['terminal_status'] ?? null) !== 'Bind') {
+            throw new RuntimeException(
+                'No se puede guardar la sesión EZVIZ '
+                    . 'porque el terminal no está vinculado.'
+            );
+        }
+
+        if (
+            ($response['account_id'] ?? null)
+            !== (int) $account->id
+        ) {
+            throw new RuntimeException(
+                'La sesión EZVIZ no corresponde a la cuenta solicitada.'
             );
         }
 

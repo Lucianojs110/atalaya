@@ -25,6 +25,12 @@ trait HasEzviz
     public string $ezvizAuthStep = 'idle';
 
     #[Locked]
+    public ?string $ezvizTerminalStatus = null;
+
+    #[Locked]
+    public ?string $ezvizVerificationType = null;
+
+    #[Locked]
     public ?string $ezvizChallengeId = null;
 
     #[Locked]
@@ -131,7 +137,6 @@ trait HasEzviz
     protected function resetEzvizAuth(): void
     {
         if ($this->ezvizChallengeId && $this->siteId) {
-
             Cache::forget(
                 $this->ezvizAuthCacheKey()
             );
@@ -139,13 +144,14 @@ trait HasEzviz
 
         $this->reset([
             'ezvizAuthStep',
+            'ezvizTerminalStatus',
+            'ezvizVerificationType',
             'ezvizChallengeId',
             'ezvizCaptchaImage',
             'ezvizCaptchaCode',
             'ezvizVerificationCode',
         ]);
     }
-
     /*
     |--------------------------------------------------------------------------
     | Consultar dispositivos EZVIZ
@@ -179,7 +185,9 @@ trait HasEzviz
                 EzvizImportService::class
             )->listDevices($account);
 
-            $this->ezvizAuthStep = 'authenticated';
+           $this->ezvizTerminalStatus = 'Bind';
+
+           $this->ezvizAuthStep = 'authenticated';
 
             if (empty($this->cloudDevices)) {
 
@@ -352,27 +360,35 @@ trait HasEzviz
 
         $status = $response['status'] ?? null;
 
+        $terminalStatus = $response['terminal_status'] ?? null;
+
+        $verificationType = $response['verification_type'] ?? null;
+
+        if (($response['success'] ?? false) !== true) {
+            throw new RuntimeException(
+                'La autenticación EZVIZ no fue exitosa.'
+            );
+        }
+
         if (
-            isset($response['challenge_id'])
-            && $response['challenge_id']
+            ! $this->ezvizChallengeId
+            || ($response['challenge_id'] ?? null)
             !== $this->ezvizChallengeId
         ) {
-
             throw new RuntimeException(
                 'La autenticación devolvió un identificador inesperado.'
             );
         }
 
         /*
-        |--------------------------------------------------------------------------
-        | CAPTCHA requerido
-        |--------------------------------------------------------------------------
-        */
+    |--------------------------------------------------------------------------
+    | CAPTCHA requerido
+    |--------------------------------------------------------------------------
+    */
 
         if ($status === 'captcha_required') {
 
-            $image = $response['captcha_image']
-                ?? null;
+            $image = $response['captcha_image'] ?? null;
 
             if (
                 ! is_string($image)
@@ -383,11 +399,14 @@ trait HasEzviz
                     $image
                 )
             ) {
-
                 throw new RuntimeException(
                     'Imagen CAPTCHA inválida.'
                 );
             }
+
+            $this->ezvizTerminalStatus = null;
+
+            $this->ezvizVerificationType = 'login';
 
             $this->ezvizCaptchaImage = $image;
 
@@ -401,12 +420,32 @@ trait HasEzviz
         }
 
         /*
-        |--------------------------------------------------------------------------
-        | Código de verificación requerido
-        |--------------------------------------------------------------------------
-        */
+    |--------------------------------------------------------------------------
+    | Código de verificación requerido
+    |--------------------------------------------------------------------------
+    */
 
         if ($status === 'verification_required') {
+
+            if ($verificationType === 'terminal_bind') {
+
+                if ($terminalStatus !== 'Login') {
+                    throw new RuntimeException(
+                        'Estado de vinculación EZVIZ inválido.'
+                    );
+                }
+            } elseif (
+                $verificationType !== 'login'
+                || $terminalStatus !== null
+            ) {
+                throw new RuntimeException(
+                    'Tipo de verificación EZVIZ inválido.'
+                );
+            }
+
+            $this->ezvizTerminalStatus = $terminalStatus;
+
+            $this->ezvizVerificationType = $verificationType;
 
             $this->ezvizCaptchaImage = null;
 
@@ -414,22 +453,28 @@ trait HasEzviz
 
             $this->ezvizVerificationCode = '';
 
-            $this->ezvizAuthStep =
-                'verification_required';
+            $this->ezvizAuthStep = 'verification_required';
 
             return;
         }
 
         /*
-        |--------------------------------------------------------------------------
-        | Autenticación completada
-        |--------------------------------------------------------------------------
-        */
+    |--------------------------------------------------------------------------
+    | Autenticación completada
+    |--------------------------------------------------------------------------
+    */
 
-        if (
-            $status === 'authenticated'
-            && ($response['success'] ?? false)
-        ) {
+        if ($status === 'authenticated') {
+
+            if ($terminalStatus !== 'Bind') {
+                throw new RuntimeException(
+                    'El terminal EZVIZ todavía no está vinculado.'
+                );
+            }
+
+            $this->ezvizTerminalStatus = 'Bind';
+
+            $this->ezvizVerificationType = null;
 
             $this->ezvizCaptchaImage = null;
 
@@ -564,124 +609,16 @@ trait HasEzviz
     |--------------------------------------------------------------------------
     */
 
-    protected function completeEzvizAuthentication(): void
-    {
-        $context = $this->getEzvizAuthContext();
-
-        $service = app(EzvizService::class);
-
-        $createdAccount = false;
-
-        /*
-        |--------------------------------------------------------------------------
-        | Crear cuenta si corresponde
-        |--------------------------------------------------------------------------
-        */
-
-        if ($this->newCloudAccount) {
-
-            $account = CloudAccount::create([
-                'name' => $context['name'],
-
-                'provider' => CloudAccount::PROVIDER_EZVIZ,
-
-                'username' => decrypt(
-                    $context['username']
-                ),
-
-                'password' => decrypt(
-                    $context['password']
-                ),
-
-                'is_active' => true,
-            ]);
-
-            $createdAccount = true;
-        } else {
-
-            $account = $this->getEzvizAccount();
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Asociar sesión Python con cuenta Laravel
-        |--------------------------------------------------------------------------
-        */
-
-        try {
-
-            $service->bindSession(
-                $account,
-                $this->ezvizChallengeId
-            );
-        } catch (Throwable $exception) {
-
-            if ($createdAccount) {
-
-                $account->update([
-                    'is_active' => false,
-
-                    'last_error' =>
-                    'No se pudo confirmar la sesión EZVIZ.',
-                ]);
-            }
-
-            $this->resetEzvizAuth();
-
-            $this->addError(
-                'cloudAccountId',
-                'No se pudo guardar la sesión EZVIZ.'
-            );
-
-            return;
-        }
-
-        $this->resetEzvizAuth();
-
-        $this->cloudAccountId = $account->id;
-
-        $this->newCloudAccount = false;
-
-        $this->reset([
-            'cloudAccountName',
-            'cloudUsername',
-            'cloudPassword',
-        ]);
-
-        unset($this->cloudAccounts);
-
-        $this->ezvizAuthStep = 'authenticated';
-
-        $this->resetValidation();
-
-        /*
-        |--------------------------------------------------------------------------
-        | Consultar dispositivos disponibles
-        |--------------------------------------------------------------------------
-        */
-
-        try {
-
-            $this->cloudDevices = app(
-                EzvizImportService::class
-            )->listDevices($account);
-
-            if (empty($this->cloudDevices)) {
-
-                $this->addError(
-                    'cloudAccountId',
-                    'No se encontraron dispositivos en esta cuenta.'
-                );
-            }
-        } catch (Throwable $exception) {
-
-            $this->addError(
-                'cloudAccountId',
-                'La cuenta fue autenticada, pero no se pudieron '
-                    . 'consultar sus dispositivos.'
-            );
-        }
+   protected function completeEzvizAuthentication(): void
+{
+    if ($this->ezvizTerminalStatus !== 'Bind') {
+        throw new RuntimeException(
+            'No se puede guardar la cuenta EZVIZ '
+                . 'sin vincular el terminal.'
+        );
     }
+
+    $context = $this->getEzvizAuthContext();
 
     /*
     |--------------------------------------------------------------------------
