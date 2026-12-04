@@ -97,7 +97,6 @@ trait HasEzviz
     protected function getEzvizAuthContext(): array
     {
         if (! $this->ezvizChallengeId) {
-
             throw ValidationException::withMessages([
                 'cloudAccountId' =>
                 'No hay una autenticación EZVIZ pendiente.',
@@ -116,7 +115,6 @@ trait HasEzviz
             ! is_array($context)
             || ($context['account_id'] ?? null) !== $accountId
         ) {
-
             $this->resetEzvizAuth();
 
             throw ValidationException::withMessages([
@@ -152,6 +150,7 @@ trait HasEzviz
             'ezvizVerificationCode',
         ]);
     }
+
     /*
     |--------------------------------------------------------------------------
     | Consultar dispositivos EZVIZ
@@ -171,7 +170,6 @@ trait HasEzviz
         $this->resetValidation();
 
         if ($this->newCloudAccount) {
-
             $this->loginEzviz();
 
             return;
@@ -180,24 +178,24 @@ trait HasEzviz
         $account = $this->getEzvizAccount();
 
         try {
-
             $this->cloudDevices = app(
                 EzvizImportService::class
             )->listDevices($account);
 
-           $this->ezvizTerminalStatus = 'Bind';
+            // Consultar dispositivos no confirma el estado
+            // actual de vinculación del terminal.
 
-           $this->ezvizAuthStep = 'authenticated';
+            $this->ezvizTerminalStatus = null;
+
+            $this->ezvizAuthStep = 'authenticated';
 
             if (empty($this->cloudDevices)) {
-
                 $this->addError(
                     'cloudAccountId',
                     'No se encontraron dispositivos en esta cuenta.'
                 );
             }
         } catch (Throwable $exception) {
-
             $this->ezvizAuthStep = 'reauth_required';
 
             $this->addError(
@@ -233,7 +231,6 @@ trait HasEzviz
         */
 
         if ($this->newCloudAccount) {
-
             $this->validate([
                 'cloudAccountName' => [
                     'required',
@@ -264,7 +261,6 @@ trait HasEzviz
                 $this->cloudAccountName
             );
         } else {
-
             /*
             |--------------------------------------------------------------------------
             | Cuenta existente
@@ -283,7 +279,6 @@ trait HasEzviz
         }
 
         try {
-
             $response = app(EzvizService::class)
                 ->login(
                     username: $username,
@@ -301,7 +296,6 @@ trait HasEzviz
                     $challengeId
                 )
             ) {
-
                 throw new RuntimeException(
                     'Identificador de autenticación inválido.'
                 );
@@ -335,7 +329,6 @@ trait HasEzviz
                 $response
             );
         } catch (Throwable $exception) {
-
             $this->cloudPassword = '';
 
             $this->resetEzvizAuth();
@@ -357,12 +350,13 @@ trait HasEzviz
     protected function handleEzvizAuthResponse(
         array $response
     ): void {
-
         $status = $response['status'] ?? null;
 
-        $terminalStatus = $response['terminal_status'] ?? null;
+        $terminalStatus = $response['terminal_status']
+            ?? null;
 
-        $verificationType = $response['verification_type'] ?? null;
+        $verificationType = $response['verification_type']
+            ?? null;
 
         if (($response['success'] ?? false) !== true) {
             throw new RuntimeException(
@@ -381,14 +375,14 @@ trait HasEzviz
         }
 
         /*
-    |--------------------------------------------------------------------------
-    | CAPTCHA requerido
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | CAPTCHA requerido
+        |--------------------------------------------------------------------------
+        */
 
         if ($status === 'captcha_required') {
-
-            $image = $response['captcha_image'] ?? null;
+            $image = $response['captcha_image']
+                ?? null;
 
             if (
                 ! is_string($image)
@@ -420,15 +414,13 @@ trait HasEzviz
         }
 
         /*
-    |--------------------------------------------------------------------------
-    | Código de verificación requerido
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Código de verificación requerido
+        |--------------------------------------------------------------------------
+        */
 
         if ($status === 'verification_required') {
-
             if ($verificationType === 'terminal_bind') {
-
                 if ($terminalStatus !== 'Login') {
                     throw new RuntimeException(
                         'Estado de vinculación EZVIZ inválido.'
@@ -459,13 +451,12 @@ trait HasEzviz
         }
 
         /*
-    |--------------------------------------------------------------------------
-    | Autenticación completada
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Autenticación completada
+        |--------------------------------------------------------------------------
+        */
 
         if ($status === 'authenticated') {
-
             if ($terminalStatus !== 'Bind') {
                 throw new RuntimeException(
                     'El terminal EZVIZ todavía no está vinculado.'
@@ -522,7 +513,6 @@ trait HasEzviz
         ]);
 
         try {
-
             $response = app(EzvizService::class)
                 ->submitCaptcha(
                     challengeId: $this->ezvizChallengeId,
@@ -536,7 +526,6 @@ trait HasEzviz
                 $response
             );
         } catch (Throwable $exception) {
-
             $this->ezvizCaptchaCode = '';
 
             $this->addError(
@@ -579,7 +568,6 @@ trait HasEzviz
         ]);
 
         try {
-
             $response = app(EzvizService::class)
                 ->verifyCode(
                     challengeId: $this->ezvizChallengeId,
@@ -593,7 +581,6 @@ trait HasEzviz
                 $response
             );
         } catch (Throwable $exception) {
-
             $this->ezvizVerificationCode = '';
 
             $this->addError(
@@ -609,16 +596,133 @@ trait HasEzviz
     |--------------------------------------------------------------------------
     */
 
-   protected function completeEzvizAuthentication(): void
-{
-    if ($this->ezvizTerminalStatus !== 'Bind') {
-        throw new RuntimeException(
-            'No se puede guardar la cuenta EZVIZ '
-                . 'sin vincular el terminal.'
-        );
-    }
+    protected function completeEzvizAuthentication(): void
+    {
+        if ($this->ezvizTerminalStatus !== 'Bind') {
+            throw new RuntimeException(
+                'No se puede guardar la cuenta EZVIZ '
+                    . 'sin vincular el terminal.'
+            );
+        }
 
-    $context = $this->getEzvizAuthContext();
+        $context = $this->getEzvizAuthContext();
+
+        $service = app(EzvizService::class);
+
+        $createdAccount = false;
+
+        /*
+        |--------------------------------------------------------------------------
+        | Crear cuenta si corresponde
+        |--------------------------------------------------------------------------
+        */
+
+        if ($this->newCloudAccount) {
+            $account = CloudAccount::create([
+                'name' => $context['name'],
+
+                'provider' => CloudAccount::PROVIDER_EZVIZ,
+
+                'username' => decrypt(
+                    $context['username']
+                ),
+
+                'password' => decrypt(
+                    $context['password']
+                ),
+
+                'is_active' => true,
+            ]);
+
+            $createdAccount = true;
+        } else {
+            $account = $this->getEzvizAccount();
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Asociar sesión Python con cuenta Laravel
+        |--------------------------------------------------------------------------
+        */
+
+        try {
+            $service->bindSession(
+                $account,
+                $this->ezvizChallengeId
+            );
+        } catch (Throwable $exception) {
+            if ($createdAccount) {
+                $account->update([
+                    'is_active' => false,
+
+                    'last_error' =>
+                    'No se pudo confirmar la sesión EZVIZ.',
+                ]);
+            }
+
+            $this->resetEzvizAuth();
+
+            $this->addError(
+                'cloudAccountId',
+                'No se pudo guardar la sesión EZVIZ.'
+            );
+
+            return;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Confirmar autenticación
+        |--------------------------------------------------------------------------
+        */
+
+        $this->resetEzvizAuth();
+
+        $this->cloudAccountId = $account->id;
+
+        $this->newCloudAccount = false;
+
+        $this->reset([
+            'cloudAccountName',
+            'cloudUsername',
+            'cloudPassword',
+        ]);
+
+        unset($this->cloudAccounts);
+
+        $this->ezvizTerminalStatus = 'Bind';
+
+        $this->ezvizVerificationType = null;
+
+        $this->ezvizAuthStep = 'authenticated';
+
+        $this->resetValidation();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Consultar dispositivos disponibles
+        |--------------------------------------------------------------------------
+        */
+
+        try {
+            $this->cloudDevices = app(
+                EzvizImportService::class
+            )->listDevices($account);
+
+            if (empty($this->cloudDevices)) {
+                $this->addError(
+                    'cloudAccountId',
+                    'No se encontraron dispositivos en esta cuenta.'
+                );
+            }
+        } catch (Throwable $exception) {
+            $this->addError(
+                'cloudAccountId',
+                'La cuenta fue autenticada, pero no se pudieron '
+                    . 'consultar sus dispositivos.'
+            );
+        }
+    }
 
     /*
     |--------------------------------------------------------------------------
@@ -666,7 +770,6 @@ trait HasEzviz
             ->firstWhere('serial', $this->serialNumber);
 
         if (! $device) {
-
             $this->channelsCount = 1;
 
             return;
@@ -798,14 +901,12 @@ trait HasEzviz
         */
 
         if ($this->deviceId) {
-
             $device = $site->devices()
                 ->findOrFail($this->deviceId);
 
             $this->authorize('update', $device);
 
             if (! $device->usesEzviz()) {
-
                 throw ValidationException::withMessages([
                     'connectionType' =>
                     'No se permite convertir un dispositivo '
@@ -851,7 +952,6 @@ trait HasEzviz
             $this->ezvizAuthStep !== 'authenticated'
             || $this->newCloudAccount
         ) {
-
             throw ValidationException::withMessages([
                 'cloudAccountId' =>
                 'Primero debés autenticar la cuenta EZVIZ '
@@ -918,7 +1018,6 @@ trait HasEzviz
         */
 
         try {
-
             $device = app(EzvizImportService::class)
                 ->import(
                     site: $site,
@@ -942,10 +1041,8 @@ trait HasEzviz
                     ]
                 );
         } catch (ValidationException $exception) {
-
             throw $exception;
         } catch (Throwable $exception) {
-
             $this->addError(
                 'serialNumber',
                 'No se pudo importar el dispositivo EZVIZ.'
