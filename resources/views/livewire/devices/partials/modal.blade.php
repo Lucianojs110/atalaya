@@ -999,45 +999,38 @@
 
         {{-- BOTONES --}}
 
+        {{-- ERRORES DE VALIDACIÓN --}}
+
+        @if ($errors->any())
+            <div
+                class="rounded-lg border border-red-300 bg-red-50 p-4
+                dark:border-red-900 dark:bg-red-950/50">
+
+                <div
+                    class="flex items-center gap-2 text-sm font-medium
+                    text-red-700 dark:text-red-400">
+
+                    <flux:icon.exclamation-circle class="size-5" />
+
+                    No se pudo guardar el dispositivo
+
+                </div>
+
+                <ul class="mt-2 list-disc space-y-1 pl-5 text-sm
+                   text-red-600 dark:text-red-300">
+
+                    @foreach ($errors->all() as $error)
+                        <li>{{ $error }}</li>
+                    @endforeach
+
+                </ul>
+
+            </div>
+        @endif
+
+        {{-- BOTONES --}}
+
         <div class="flex justify-end gap-2">
-
-            <flux:button type="button" variant="ghost" wire:click="closeModal" wire:loading.attr="disabled"
-                wire:target="save,loadCloudDevices,loadEzvizDevices,loginEzviz,submitEzvizCaptcha,verifyEzvizCode">
-
-                Cancelar
-
-            </flux:button>
-
-            <flux:button type="submit" variant="primary" wire:loading.attr="disabled"
-                wire:target="save,loadCloudDevices,loadEzvizDevices,loginEzviz,submitEzvizCaptcha,verifyEzvizCode"
-                :disabled="$isCloudConnection && !$deviceId && (
-                    ($isEzviz && $ezvizAuthStep !== 'authenticated') ||
-                    !$cloudAccountId ||
-                    !$serialNumber ||
-                    count($selectedChannels) === 0
-                )">
-
-                <span wire:loading.remove wire:target="save">
-
-                    @if ($deviceId)
-                        Guardar cambios
-                    @elseif ($isCloudConnection)
-                        Importar dispositivo
-                    @else
-                        Agregar dispositivo
-                    @endif
-
-                </span>
-
-                <span wire:loading wire:target="save">
-
-                    {{ $isCloudConnection && !$deviceId ? 'Importando...' : 'Guardando...' }}
-
-                </span>
-
-            </flux:button>
-
-        </div>
 
     </form>
 
