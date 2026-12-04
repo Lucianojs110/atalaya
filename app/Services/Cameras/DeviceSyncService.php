@@ -228,6 +228,34 @@ class DeviceSyncService
         |--------------------------------------------------------------------------
         */
 
+        /*
+|--------------------------------------------------------------------------
+| Validar EZVIZ
+|--------------------------------------------------------------------------
+*/
+
+        if ($device->usesEzviz()) {
+
+            if (! $device->isEzvizConfigured()) {
+                throw new RuntimeException(
+                    'La configuración de EZVIZ está incompleta.'
+                );
+            }
+
+            // EZVIZ importa las cámaras desde la cuenta cloud.
+            // No generar automáticamente canales adicionales.
+
+            $this->syncStreams($device);
+
+            return;
+        }
+
+        /*
+|--------------------------------------------------------------------------
+| Generar cámaras faltantes
+|--------------------------------------------------------------------------
+*/
+
         $this->generateMissingCameras($device);
 
         /*

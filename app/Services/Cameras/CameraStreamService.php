@@ -6,6 +6,7 @@ use App\Models\Camera;
 use App\Models\CameraStream;
 use App\Services\MediaMTX\MediaMTXService;
 use App\Services\P2p\HikConnectService;
+use App\Services\P2p\EzvizService;
 use App\Services\AutoRegister\DahuaAutoRegisterService;
 use RuntimeException;
 use Throwable;
@@ -16,7 +17,8 @@ class CameraStreamService
         private MediaMTXService $mediaMTX,
         private RtspUrlService $rtspUrlService,
         private HikConnectService $hikConnect,
-        private DahuaAutoRegisterService $dahuaAutoRegister
+        private DahuaAutoRegisterService $dahuaAutoRegister,
+        private EzvizService $ezviz
     ) {}
 
     /*
@@ -45,15 +47,15 @@ class CameraStreamService
 
             $isHikConnect = $device->usesHikConnect();
 
+            $isEzviz = $device->usesEzviz();
+
             $isAutoRegister = $device->usesAutoRegister();
 
-            $isPublisher = $isHikConnect || $isAutoRegister;
+            $isPublisher = $isHikConnect
+                || $isEzviz
+                || $isAutoRegister;
 
-            /*
-            |--------------------------------------------------------------------------
-            | Hik-Connect
-            |--------------------------------------------------------------------------
-            */
+            // Hik-Connect
 
             if ($isHikConnect) {
 
@@ -69,11 +71,29 @@ class CameraStreamService
                 ]);
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Registro activo Dahua
-            |--------------------------------------------------------------------------
-            */
+            // EZVIZ
+
+            if ($isEzviz) {
+
+                if (! $device->isEzvizConfigured()) {
+                    throw new RuntimeException(
+                        'El dispositivo EZVIZ no está configurado.'
+                    );
+                }
+
+                if (! in_array($stream->type, ['main', 'sub'], true)) {
+                    throw new RuntimeException(
+                        'Tipo de stream no compatible con EZVIZ.'
+                    );
+                }
+
+                $stream->update([
+                    'mediamtx_path' => $this->ezviz
+                        ->resolvePath($stream),
+                ]);
+            }
+
+            // Registro activo Dahua
 
             if ($isAutoRegister) {
 
@@ -95,11 +115,7 @@ class CameraStreamService
                 ]);
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Validar identificador MediaMTX
-            |--------------------------------------------------------------------------
-            */
+            // Validar identificador MediaMTX
 
             if (blank($stream->mediamtx_path)) {
                 throw new RuntimeException(
@@ -107,13 +123,13 @@ class CameraStreamService
                 );
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Dahua P2P
-            |--------------------------------------------------------------------------
-            */
+            // Dahua P2P
 
-            if ($device->usesP2p() && ! $isHikConnect) {
+            if (
+                $device->usesP2p() &&
+                ! $isHikConnect &&
+                ! $isEzviz
+            ) {
 
                 if (! config('p2p.enabled')) {
                     throw new RuntimeException(
@@ -128,11 +144,7 @@ class CameraStreamService
                 }
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Fuente de video
-            |--------------------------------------------------------------------------
-            */
+            // Fuente de video
 
             $source = $isPublisher
                 ? 'publisher'
@@ -172,11 +184,7 @@ class CameraStreamService
                 ),
             ];
 
-            /*
-            |--------------------------------------------------------------------------
-            | Configuración para fuentes RTSP externas
-            |--------------------------------------------------------------------------
-            */
+            // Configuración para fuentes RTSP externas
 
             if (! $isPublisher) {
 
@@ -194,21 +202,13 @@ class CameraStreamService
                     );
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Consultar configuración existente
-            |--------------------------------------------------------------------------
-            */
+            // Consultar configuración existente
 
             $existing = $this->mediaMTX->getPathConfig(
                 $stream->mediamtx_path
             );
 
-            /*
-            |--------------------------------------------------------------------------
-            | Crear o actualizar ruta
-            |--------------------------------------------------------------------------
-            */
+            // Crear o actualizar ruta
 
             if ($existing === null) {
 
@@ -221,15 +221,11 @@ class CameraStreamService
                 $sourceChanged =
                     ($existing['source'] ?? null) !== $source;
 
-                /*
-                |--------------------------------------------------------------------------
-                | Proteger grabaciones activas
-                |--------------------------------------------------------------------------
-                */
+                // Proteger grabaciones activas
 
                 if (
-                    $sourceChanged
-                    && ($existing['record'] ?? false)
+                    $sourceChanged &&
+                    ($existing['record'] ?? false)
                 ) {
                     throw new RuntimeException(
                         'No se puede cambiar la fuente de un stream '
@@ -238,17 +234,10 @@ class CameraStreamService
                 }
 
                 // Preservar la configuración de grabación existente.
+
                 unset($configuration['record']);
 
-                /*
-                |--------------------------------------------------------------------------
-                | Preservar sourceOnDemand
-                |--------------------------------------------------------------------------
-                |
-                | Si cambia la fuente, aplicar la configuración nueva.
-                | Los publishers siempre utilizan sourceOnDemand=false.
-                |
-                */
+                // Los publishers utilizan sourceOnDemand=false.
 
                 if (! $isPublisher && ! $sourceChanged) {
                     unset($configuration['sourceOnDemand']);
@@ -266,11 +255,7 @@ class CameraStreamService
                 );
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Actualizar estado
-            |--------------------------------------------------------------------------
-            */
+            // Actualizar estado
 
             $stream->update([
                 'status' => CameraStream::STATUS_UNKNOWN,
@@ -333,11 +318,7 @@ class CameraStreamService
                 );
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Hik-Connect
-            |--------------------------------------------------------------------------
-            */
+            // Hik-Connect
 
             if ($device->usesHikConnect()) {
 
@@ -368,11 +349,45 @@ class CameraStreamService
                 return true;
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Registro activo Dahua
-            |--------------------------------------------------------------------------
-            */
+            // EZVIZ
+
+            if ($device->usesEzviz()) {
+
+                if (! $device->isEzvizConfigured()) {
+                    throw new RuntimeException(
+                        'El dispositivo EZVIZ no está configurado.'
+                    );
+                }
+
+                if (! in_array($stream->type, ['main', 'sub'], true)) {
+                    throw new RuntimeException(
+                        'Tipo de stream no compatible con EZVIZ.'
+                    );
+                }
+
+                $path = $this->ezviz->resolvePath($stream);
+
+                $configuration = $this->mediaMTX->getPathConfig(
+                    $path
+                );
+
+                if (
+                    $stream->mediamtx_path !== $path ||
+                    $configuration === null ||
+                    ($configuration['source'] ?? null) !== 'publisher' ||
+                    ($configuration['sourceOnDemand'] ?? false)
+                ) {
+                    if (! $this->register($stream)) {
+                        return false;
+                    }
+                }
+
+                $this->ezviz->startStream($stream);
+
+                return true;
+            }
+
+            // Registro activo Dahua
 
             if ($device->usesAutoRegister()) {
 
@@ -405,11 +420,7 @@ class CameraStreamService
                 return true;
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Dahua P2P
-            |--------------------------------------------------------------------------
-            */
+            // Dahua P2P
 
             if ($device->usesDahuaP2p()) {
 
@@ -426,11 +437,7 @@ class CameraStreamService
                 }
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Conexión directa, VPN o Dahua P2P
-            |--------------------------------------------------------------------------
-            */
+            // Conexión directa, VPN o Dahua P2P
 
             if (blank($stream->mediamtx_path)) {
                 throw new RuntimeException(
@@ -480,11 +487,7 @@ class CameraStreamService
 
             $device = $stream->camera?->device;
 
-            /*
-            |--------------------------------------------------------------------------
-            | Proteger grabaciones activas
-            |--------------------------------------------------------------------------
-            */
+            // Proteger grabaciones activas
 
             $configuration = $this->mediaMTX->getPathConfig(
                 $stream->mediamtx_path
@@ -496,11 +499,7 @@ class CameraStreamService
                 );
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Detener worker Hik-Connect
-            |--------------------------------------------------------------------------
-            */
+            // Detener worker Hik-Connect
 
             if ($device?->usesHikConnect()) {
 
@@ -511,11 +510,18 @@ class CameraStreamService
                 }
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Detener worker Dahua Auto Register
-            |--------------------------------------------------------------------------
-            */
+            // Detener worker EZVIZ
+
+            if ($device?->usesEzviz()) {
+
+                if (! $this->ezviz->stopStream($stream->mediamtx_path)) {
+                    throw new RuntimeException(
+                        'No se pudo detener el worker EZVIZ.'
+                    );
+                }
+            }
+
+            // Detener worker Dahua Auto Register
 
             if ($device?->usesAutoRegister()) {
 
@@ -526,11 +532,7 @@ class CameraStreamService
                 }
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Eliminar ruta MediaMTX
-            |--------------------------------------------------------------------------
-            */
+            // Eliminar ruta MediaMTX
 
             $deleted = $configuration === null
                 ? true
@@ -577,15 +579,8 @@ class CameraStreamService
 
             if (! ($path['ready'] ?? false)) {
 
-                /*
-                |--------------------------------------------------------------------------
-                | Stream bajo demanda
-                |--------------------------------------------------------------------------
-                |
-                | Un stream puede estar inactivo sin que la cámara
-                | o el dispositivo estén desconectados.
-                |
-                */
+                // Un stream bajo demanda puede estar inactivo
+                // sin que el dispositivo esté desconectado.
 
                 $stream->update([
                     'status' => CameraStream::STATUS_UNKNOWN,
@@ -611,11 +606,7 @@ class CameraStreamService
 
                 $properties = $track['codecProps'] ?? [];
 
-                /*
-                |--------------------------------------------------------------------------
-                | Video
-                |--------------------------------------------------------------------------
-                */
+                // Video
 
                 if (
                     in_array($codec, [
@@ -637,11 +628,7 @@ class CameraStreamService
                         $properties['height'] ?? null;
                 }
 
-                /*
-                |--------------------------------------------------------------------------
-                | Audio
-                |--------------------------------------------------------------------------
-                */
+                // Audio
 
                 if (
                     isset($properties['sampleRate']) ||
