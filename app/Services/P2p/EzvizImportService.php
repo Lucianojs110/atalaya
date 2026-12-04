@@ -29,7 +29,7 @@ class EzvizImportService
 
     /*
     |--------------------------------------------------------------------------
-    | Importar dispositivo y cámaras
+    | Importar o restaurar dispositivo y cámaras
     |--------------------------------------------------------------------------
     */
 
@@ -155,7 +155,7 @@ class EzvizImportService
 
         /*
         |--------------------------------------------------------------------------
-        | Crear dispositivo
+        | Crear o restaurar dispositivo
         |--------------------------------------------------------------------------
         */
 
@@ -170,25 +170,48 @@ class EzvizImportService
             $remoteDevice
         ) {
 
+            $existing = Device::withTrashed()
+                ->where('brand', Device::BRAND_EZVIZ)
+                ->where('serial_number', $serial)
+                ->lockForUpdate()
+                ->first();
+
             /*
             |--------------------------------------------------------------------------
             | Evitar dispositivos duplicados
             |--------------------------------------------------------------------------
             */
 
-            $existing = Device::withTrashed()
-                ->where('brand', Device::BRAND_EZVIZ)
-                ->where('serial_number', $serial)
-                ->exists();
-
-            if ($existing) {
+            if ($existing && ! $existing->trashed()) {
                 throw ValidationException::withMessages([
                     'serialNumber' =>
                     'Este dispositivo EZVIZ ya está registrado en Atalaya.',
                 ]);
             }
 
-            $device = $site->devices()->create([
+            /*
+            |--------------------------------------------------------------------------
+            | Proteger historial de otras instalaciones
+            |--------------------------------------------------------------------------
+            */
+
+            if (
+                $existing
+                && (int) $existing->site_id !== (int) $site->id
+            ) {
+                throw ValidationException::withMessages([
+                    'serialNumber' =>
+                    'Este dispositivo tiene un registro anterior en otra instalación.',
+                ]);
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Datos del dispositivo
+            |--------------------------------------------------------------------------
+            */
+
+            $attributes = [
                 'cloud_account_id' => $account->id,
 
                 'name' => ($data['name'] ?? null)
@@ -231,11 +254,37 @@ class EzvizImportService
                 'is_active' => $data['is_active'] ?? true,
 
                 'notes' => $data['notes'] ?? null,
-            ]);
+
+                'last_error' => null,
+
+                'last_seen_at' => null,
+
+                'last_checked_at' => null,
+            ];
 
             /*
             |--------------------------------------------------------------------------
-            | Crear cámaras
+            | Restaurar o crear dispositivo
+            |--------------------------------------------------------------------------
+            */
+
+            if ($existing) {
+
+                $device = $existing;
+
+                $device->fill($attributes);
+
+                $device->restore();
+            } else {
+
+                $device = $site->devices()->create(
+                    $attributes
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Crear o restaurar cámaras seleccionadas
             |--------------------------------------------------------------------------
             */
 
@@ -243,24 +292,15 @@ class EzvizImportService
 
                 $channel = (int) $remoteChannel['channel'];
 
-                $camera = $device->cameras()->create([
-                    'name' => ($remoteChannel['name'] ?? null)
-                        ?: "Canal {$channel}",
-
-                    'channel' => $channel,
-
-                    'sort_order' => $channel,
-
-                    'status' => Camera::STATUS_UNKNOWN,
-
-                    'is_active' => true,
-
-                    'has_audio' => false,
-                ]);
+                $camera = $this->restoreOrCreateCamera(
+                    $device,
+                    $channel,
+                    $remoteChannel
+                );
 
                 /*
                 |--------------------------------------------------------------------------
-                | Crear stream principal
+                | Stream principal
                 |--------------------------------------------------------------------------
                 */
 
@@ -271,7 +311,7 @@ class EzvizImportService
 
                 /*
                 |--------------------------------------------------------------------------
-                | Crear stream secundario
+                | Stream secundario
                 |--------------------------------------------------------------------------
                 */
 
@@ -287,7 +327,64 @@ class EzvizImportService
 
     /*
     |--------------------------------------------------------------------------
-    | Crear stream EZVIZ
+    | Crear o restaurar cámara
+    |--------------------------------------------------------------------------
+    */
+
+    protected function restoreOrCreateCamera(
+        Device $device,
+        int $channel,
+        array $remoteChannel
+    ): Camera {
+
+        $camera = $device->cameras()
+            ->withTrashed()
+            ->where('channel', $channel)
+            ->lockForUpdate()
+            ->first();
+
+        $attributes = [
+            'name' => ($remoteChannel['name'] ?? null)
+                ?: "Canal {$channel}",
+
+            'channel' => $channel,
+
+            'sort_order' => $channel,
+
+            'status' => Camera::STATUS_UNKNOWN,
+
+            'is_active' => true,
+
+            'last_error' => null,
+        ];
+
+        if ($camera) {
+
+            $camera->fill($attributes);
+
+            if ($camera->trashed()) {
+
+                $camera->restore();
+            } else {
+
+                $camera->save();
+            }
+        } else {
+
+            $camera = $device->cameras()->create([
+                ...$attributes,
+                'has_audio' => false,
+            ]);
+        }
+
+        $camera->setRelation('device', $device);
+
+        return $camera;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Crear o restaurar stream EZVIZ
     |--------------------------------------------------------------------------
     */
 
@@ -298,7 +395,13 @@ class EzvizImportService
 
         $isMain = $type === CameraStream::TYPE_MAIN;
 
-        $stream = $camera->streams()->make([
+        $stream = $camera->streams()
+            ->withTrashed()
+            ->where('type', $type)
+            ->lockForUpdate()
+            ->first();
+
+        $attributes = [
             'name' => $isMain
                 ? 'Stream principal'
                 : 'Stream secundario',
@@ -313,12 +416,6 @@ class EzvizImportService
 
             'custom_url' => null,
 
-            'video_codec' => null,
-
-            'audio_codec' => null,
-
-            'has_audio' => false,
-
             'is_default_live' => ! $isMain,
 
             'is_default_recording' => $isMain,
@@ -326,14 +423,35 @@ class EzvizImportService
             'status' => CameraStream::STATUS_UNKNOWN,
 
             'is_active' => true,
-        ]);
+
+            'last_error' => null,
+        ];
+
+        if ($stream) {
+
+            $stream->fill($attributes);
+        } else {
+
+            $stream = $camera->streams()->make([
+                ...$attributes,
+                'video_codec' => null,
+                'audio_codec' => null,
+                'has_audio' => false,
+            ]);
+        }
 
         $stream->setRelation('camera', $camera);
 
         $stream->mediamtx_path = $this->ezviz
             ->resolvePath($stream);
 
-        $stream->save();
+        if ($stream->exists && $stream->trashed()) {
+
+            $stream->restore();
+        } else {
+
+            $stream->save();
+        }
 
         return $stream;
     }
