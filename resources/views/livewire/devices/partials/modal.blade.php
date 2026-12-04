@@ -562,9 +562,7 @@
 
                 {{-- DAHUA P2P --}}
             @elseif ($isEzviz)
-
-                @include('livewire.devices.partials.ezviz')
-
+                @include('livewire.devices.partials.form.ezviz')
             @elseif ($isDahuaP2p)
                 <div class="space-y-4">
 
