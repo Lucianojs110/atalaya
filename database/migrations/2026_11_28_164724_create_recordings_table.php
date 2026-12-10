@@ -29,6 +29,15 @@ return new class extends Migration
                 ->constrained('recording_policies')
                 ->nullOnDelete();
 
+            // Trabajo que generó la grabación
+            $table->foreignId('recording_job_id')
+                ->nullable();
+
+            $table->foreign('recording_job_id', 'recordings_job_fk')
+                ->references('id')
+                ->on('recording_jobs')
+                ->nullOnDelete();
+
             // Identificación
             $table->uuid('uuid')->unique();
 

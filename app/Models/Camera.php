@@ -67,6 +67,11 @@ class Camera extends Model
     |--------------------------------------------------------------------------
     */
 
+    public function protectionSetting(): HasOne
+    {
+        return $this->hasOne(CameraProtectionSetting::class);
+    }
+
     public function device(): BelongsTo
     {
         return $this->belongsTo(Device::class);

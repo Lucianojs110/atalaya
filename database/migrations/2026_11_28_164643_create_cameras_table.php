@@ -24,9 +24,15 @@ return new class extends Migration
             // Características
             $table->boolean('has_audio')->default(false);
             $table->boolean('supports_ptz')->default(false);
+
+            // Capacidades de detección
             $table->boolean('supports_motion_detection')->default(false);
             $table->boolean('supports_person_detection')->default(false);
             $table->boolean('supports_vehicle_detection')->default(false);
+
+            // Capacidades de disuasión
+            $table->boolean('supports_siren')->default(false);
+            $table->boolean('supports_light')->default(false);
 
             // Visualización
             $table->string('snapshot_path')->nullable();

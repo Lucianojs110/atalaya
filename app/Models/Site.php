@@ -29,6 +29,9 @@ class Site extends Model
         'longitude',
         'timezone',
         'is_active',
+        'protection_enabled',
+        'protection_paused_until',
+        'protection_updated_by',
     ];
 
     protected function casts(): array
@@ -37,6 +40,9 @@ class Site extends Model
             'latitude' => 'decimal:7',
             'longitude' => 'decimal:7',
             'is_active' => 'boolean',
+
+            'protection_enabled' => 'boolean',
+            'protection_paused_until' => 'datetime',
         ];
     }
 
@@ -45,6 +51,16 @@ class Site extends Model
     | Relaciones
     |--------------------------------------------------------------------------
     */
+
+
+    public function protectionUpdatedBy(): BelongsTo
+    {
+        return $this->belongsTo(
+            User::class,
+            'protection_updated_by'
+        );
+    }
+
 
     public function owner(): BelongsTo
     {

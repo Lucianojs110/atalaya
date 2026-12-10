@@ -84,6 +84,11 @@ class DeviceEvent extends Model
     |--------------------------------------------------------------------------
     */
 
+    public function notifications(): HasMany
+    {
+        return $this->hasMany(DeviceEventNotification::class);
+    }
+
     public function device(): BelongsTo
     {
         return $this->belongsTo(Device::class);
