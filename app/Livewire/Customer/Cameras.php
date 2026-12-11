@@ -279,16 +279,7 @@ class Cameras extends Component
             return;
         }
 
-        // Limitar transmisiones simultáneas
-        // desde el panel del cliente.
 
-        if (count($this->playingCameras) >= 4) {
-
-            $this->errorMessage =
-                'Podés visualizar hasta 4 cámaras simultáneamente.';
-
-            return;
-        }
 
         $quality = $this->qualities[$cameraId] ?? 'sub';
 
