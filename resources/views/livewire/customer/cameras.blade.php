@@ -178,7 +178,6 @@
                         rawurlencode($stream->mediamtx_path) .
                         (app()->environment('production') ? '' : '/')
                     : null;
-
             @endphp
 
             <article wire:key="customer-camera-card-{{ $camera->id }}" x-data="{
@@ -269,27 +268,58 @@
 
                     </div>
 
-                    {{-- Indicador de protección --}}
+                    {{-- Configuración de protección --}}
 
-                    <div title="{{ $protection['status_label'] ?? 'Sin protección' }}" @class([
-                        'flex size-11 shrink-0 items-center justify-center rounded-xl',
-                    
-                        'bg-emerald-500/10 text-emerald-500' => $protected,
-                    
-                        'bg-amber-500/10 text-amber-500' => $protectionEnabled && !$protected,
-                    
-                        'bg-slate-100 text-slate-400 dark:bg-zinc-800' => !$protectionEnabled,
-                    ])>
+                    <button type="button" wire:click="openProtectionModal({{ $camera->id }})"
+                        wire:loading.attr="disabled" wire:target="openProtectionModal({{ $camera->id }})"
+                        @disabled(!$canManage)
+                        title="{{ $canManage ? 'Configurar horarios de protección' : $protection['status_label'] ?? 'Sin protección' }}"
+                        aria-label="Configurar protección" @class([
+                            'relative flex size-12 shrink-0 items-center justify-center rounded-xl transition',
+                        
+                            'bg-emerald-500/10 text-emerald-500' => $protected,
+                        
+                            'bg-amber-500/10 text-amber-500' => $protectionEnabled && !$protected,
+                        
+                            'bg-slate-100 text-slate-400 dark:bg-zinc-800' => !$protectionEnabled,
+                        
+                            'cursor-pointer hover:ring-2 hover:ring-teal-500/40' => $canManage,
+                        
+                            'cursor-default' => !$canManage,
+                        ])>
 
-                        @if ($paused)
-                            <flux:icon.clock class="size-6" />
-                        @elseif ($protected)
-                            <flux:icon.shield-check class="size-6" />
-                        @else
-                            <flux:icon.shield-exclamation class="size-6" />
+                        <span wire:loading.remove wire:target="openProtectionModal({{ $camera->id }})">
+
+                            @if ($paused)
+                                <flux:icon.clock class="size-7" />
+                            @elseif ($protected)
+                                <flux:icon.shield-check class="size-7" />
+                            @else
+                                <flux:icon.shield-exclamation class="size-7" />
+                            @endif
+
+                        </span>
+
+                        <span wire:loading wire:target="openProtectionModal({{ $camera->id }})">
+
+                            <flux:icon.arrow-path class="size-6 animate-spin" />
+
+                        </span>
+
+                        @if ($canManage)
+                            <span
+                                class="absolute -bottom-1 -right-1 flex size-5
+                     items-center justify-center rounded-full
+                     border border-slate-200 bg-white
+                     text-slate-500 dark:border-zinc-700
+                     dark:bg-zinc-900 dark:text-zinc-300">
+
+                                <flux:icon.cog-6-tooth class="size-3.5" />
+
+                            </span>
                         @endif
 
-                    </div>
+                    </button>
 
                 </div>
 
@@ -644,5 +674,9 @@
         @endforelse
 
     </div>
+
+    {{-- Modal de configuración de protección --}}
+
+    @include('livewire.customer.partials.protection-modal')
 
 </div>
