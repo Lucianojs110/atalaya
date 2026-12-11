@@ -30,6 +30,7 @@ class Recording extends Model
         'camera_stream_id',
         'storage_location_id',
         'recording_policy_id',
+        'recording_job_id',
         'uuid',
         'type',
         'engine',
@@ -113,6 +114,11 @@ class Recording extends Model
     public function recordingPolicy(): BelongsTo
     {
         return $this->belongsTo(RecordingPolicy::class);
+    }
+
+    public function recordingJob(): BelongsTo
+    {
+        return $this->belongsTo(RecordingJob::class);
     }
 
     /*

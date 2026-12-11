@@ -25,18 +25,32 @@ class Camera extends Model
         'channel',
         'description',
         'location',
+
+        // Características
         'has_audio',
         'supports_ptz',
+
+        // Capacidades de detección
         'supports_motion_detection',
         'supports_person_detection',
         'supports_vehicle_detection',
+
+        // Capacidades de disuasión
+        'supports_siren',
+        'supports_light',
+
+        // Visualización
         'snapshot_path',
         'sort_order',
+
+        // Estado
         'status',
         'is_active',
         'last_seen_at',
         'last_checked_at',
         'last_error',
+
+        // Configuración adicional
         'settings',
     ];
 
@@ -48,9 +62,13 @@ class Camera extends Model
 
             'has_audio' => 'boolean',
             'supports_ptz' => 'boolean',
+
             'supports_motion_detection' => 'boolean',
             'supports_person_detection' => 'boolean',
             'supports_vehicle_detection' => 'boolean',
+
+            'supports_siren' => 'boolean',
+            'supports_light' => 'boolean',
 
             'is_active' => 'boolean',
 

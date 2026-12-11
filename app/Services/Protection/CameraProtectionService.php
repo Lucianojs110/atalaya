@@ -412,7 +412,7 @@ class CameraProtectionService
 
         $camera = $event->camera()->first();
 
-        if (! $camera) {
+        if (! $camera || ! $camera->supports_siren) {
             return false;
         }
 
@@ -525,7 +525,7 @@ class CameraProtectionService
         return [
             'camera_id' => $camera->id,
 
-            'camera_active' => $camera->is_active,
+            'camera_active' => (bool) $camera->is_active,
 
             'configured' => $settings !== null,
 
@@ -539,15 +539,56 @@ class CameraProtectionService
             'status_label' =>
             $this->resolveStatusLabel($status),
 
-            'mode' => $settings?->mode,
+            'mode' =>
+            $settings?->mode
+                ?? CameraProtectionSetting::MODE_ALWAYS,
 
-            'paused_until' => $settings?->paused_until,
+            'paused_until' =>
+            $settings?->paused_until,
+
+            'cooldown_seconds' =>
+            $settings?->cooldown_seconds ?? 60,
+
+            // Configuración de notificaciones
+
+            'include_snapshot' =>
+            $settings?->include_snapshot ?? true,
+
+            'include_clip' =>
+            $settings?->include_clip ?? true,
+
+            // Configuración de sirena
 
             'auto_siren' =>
             $settings?->auto_siren ?? false,
 
-            'include_snapshot' =>
-            $settings?->include_snapshot ?? false,
+            'siren_duration_seconds' =>
+            $settings?->siren_duration_seconds ?? 30,
+
+            // Capacidades de la cámara
+
+            'supports_siren' =>
+            (bool) $camera->supports_siren,
+
+            'supports_light' =>
+            (bool) $camera->supports_light,
+
+            'supports_motion_detection' =>
+            (bool) $camera->supports_motion_detection,
+
+            'supports_person_detection' =>
+            (bool) $camera->supports_person_detection,
+
+            'supports_vehicle_detection' =>
+            (bool) $camera->supports_vehicle_detection,
+
+            'supports_ptz' =>
+            (bool) $camera->supports_ptz,
+
+            'has_audio' =>
+            (bool) $camera->has_audio,
+
+            // Eventos
 
             'available_event_types' =>
             $this->getAvailableEventTypes($camera),
@@ -559,9 +600,19 @@ class CameraProtectionService
                 ->toArray()
                 : [],
 
+            // Destinatarios
+
             'recipients_count' => $settings
                 ? $settings->recipients()
                 ->active()
+                ->count()
+                : 0,
+
+            // Horarios
+
+            'schedules_count' => $settings
+                ? $settings->schedules()
+                ->where('is_active', true)
                 ->count()
                 : 0,
         ];

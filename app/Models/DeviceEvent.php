@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Support\Str;
 
 class DeviceEvent extends Model
@@ -110,6 +111,18 @@ class DeviceEvent extends Model
     public function recordingJobs(): HasMany
     {
         return $this->hasMany(RecordingJob::class);
+    }
+
+    public function recordings(): HasManyThrough
+    {
+        return $this->hasManyThrough(
+            Recording::class,
+            RecordingJob::class,
+            'device_event_id',
+            'recording_job_id',
+            'id',
+            'id'
+        );
     }
 
     /*
@@ -249,6 +262,37 @@ class DeviceEvent extends Model
             'ended_at' => $endedAt,
         ]);
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Grabaciones disponibles del evento
+    |--------------------------------------------------------------------------
+    */
+
+    public function availableRecordings(): HasManyThrough
+    {
+        return $this->recordings()
+            ->where(
+                'recordings.status',
+                Recording::STATUS_COMPLETED
+            )
+            ->whereNull('recordings.deleted_at')
+            ->where(function (Builder $query) {
+                $query
+                    ->where('recordings.is_protected', true)
+                    ->orWhereNull('recordings.expires_at')
+                    ->orWhere('recordings.expires_at', '>', now());
+            })
+            ->where('recordings.camera_id', $this->camera_id)
+            ->orderBy('recordings.started_at')
+            ->orderBy('recordings.id');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Grabaciones relacionadas por fecha y hora
+    |--------------------------------------------------------------------------
+    */
 
     public function relatedRecordings(): Builder
     {

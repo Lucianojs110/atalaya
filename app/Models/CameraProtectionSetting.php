@@ -22,6 +22,7 @@ class CameraProtectionSetting extends Model
         'paused_until',
         'cooldown_seconds',
         'include_snapshot',
+        'include_clip',
         'auto_siren',
         'siren_duration_seconds',
         'updated_by',
@@ -32,6 +33,7 @@ class CameraProtectionSetting extends Model
         'mode' => self::MODE_ALWAYS,
         'cooldown_seconds' => 60,
         'include_snapshot' => true,
+        'include_clip' => true,
         'auto_siren' => false,
         'siren_duration_seconds' => 30,
     ];
@@ -43,6 +45,7 @@ class CameraProtectionSetting extends Model
             'paused_until' => 'datetime',
             'cooldown_seconds' => 'integer',
             'include_snapshot' => 'boolean',
+            'include_clip' => 'boolean',
             'auto_siren' => 'boolean',
             'siren_duration_seconds' => 'integer',
         ];
