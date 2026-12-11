@@ -158,6 +158,12 @@
 
             @php
 
+                $privacy = !$camera->is_active;
+
+                $privacyError = $privacy && filled($camera->last_error);
+
+                $playing = !$privacy && in_array($camera->id, $playingCameras, true);
+
                 $playing = in_array($camera->id, $playingCameras, true);
 
                 $stream = $cameraStreams[$camera->id] ?? null;
@@ -256,7 +262,7 @@
                                 class="truncate text-xs
                                          text-slate-500 dark:text-zinc-400">
 
-                                {{ $camera->status_label }}
+                                {{ $privacy ? ($privacyError ? 'Privacidad no confirmada' : 'Cámara desactivada') : $camera->status_label }}
 
                                 @if ($camera->location)
                                     · {{ $camera->location }}
@@ -270,6 +276,41 @@
 
                     {{-- Configuración de protección --}}
 
+
+                    {{-- Modo privacidad --}}
+
+                    @if ($canManage)
+                        <button type="button" wire:click="toggleCameraPrivacy({{ $camera->id }})"
+                            wire:loading.attr="disabled" wire:target="toggleCameraPrivacy({{ $camera->id }})"
+                            wire:confirm="{{ $privacy ? '¿Volver a activar esta cámara?' : '¿Desactivar la cámara y activar el modo privacidad?' }}"
+                            title="{{ $privacy ? 'Activar cámara' : 'Activar modo privacidad' }}"
+                            aria-label="{{ $privacy ? 'Activar cámara' : 'Activar modo privacidad' }}"
+                            @class([
+                                'flex size-12 shrink-0 items-center justify-center rounded-xl transition disabled:opacity-50',
+                            
+                                'bg-red-500/10 text-red-500 hover:bg-red-500/20' => $privacy,
+                            
+                                'bg-slate-100 text-slate-500 hover:bg-slate-200 dark:bg-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-700' => !$privacy,
+                            ])>
+
+                            <span wire:loading.remove wire:target="toggleCameraPrivacy({{ $camera->id }})">
+
+                                @if ($privacy)
+                                    <flux:icon.video-camera-slash class="size-6" />
+                                @else
+                                    <flux:icon.video-camera class="size-6" />
+                                @endif
+
+                            </span>
+
+                            <span wire:loading wire:target="toggleCameraPrivacy({{ $camera->id }})">
+
+                                <flux:icon.arrow-path class="size-6 animate-spin" />
+
+                            </span>
+
+                        </button>
+                    @endif
                     <button type="button" wire:click="openProtectionModal({{ $camera->id }})"
                         wire:loading.attr="disabled" wire:target="openProtectionModal({{ $camera->id }})"
                         @disabled(!$canManage)
@@ -331,7 +372,65 @@
                     class="relative aspect-video w-full
                            overflow-hidden bg-zinc-950">
 
-                    @if ($playing && $streamUrl)
+                    @if ($privacy)
+                        <div
+                            class="absolute inset-0 flex flex-col
+                items-center justify-center gap-3 p-4
+                text-center">
+
+                            <div
+                                class="flex size-16 items-center
+                    justify-center rounded-full
+                    bg-white/5 text-zinc-400">
+
+                                <flux:icon.video-camera-slash class="size-9" />
+
+                            </div>
+
+                            <div class="text-base font-semibold text-white">
+
+                                {{ $privacyError ? 'Privacidad no confirmada' : 'Modo privacidad' }}
+
+                            </div>
+
+                            <p class="max-w-xs text-xs text-zinc-400">
+
+                                {{ $privacyError
+                                    ? 'No se pudo confirmar la detención de todas las transmisiones.'
+                                    : 'La cámara está desactivada en Atalaya.' }}
+
+                            </p>
+
+                            @if ($canManage)
+                                @if ($privacyError)
+                                    <button type="button" wire:click="deactivateCamera({{ $camera->id }})"
+                                        wire:loading.attr="disabled"
+                                        class="rounded-lg bg-amber-500/10
+                           px-4 py-2 text-xs font-semibold
+                           text-amber-400 hover:bg-amber-500/20">
+
+                                        Reintentar desactivación
+
+                                    </button>
+                                @else
+                                    <button type="button" wire:click="activateCamera({{ $camera->id }})"
+                                        wire:loading.attr="disabled" wire:target="activateCamera({{ $camera->id }})"
+                                        class="flex items-center gap-2 rounded-lg
+                           bg-white/10 px-4 py-2.5
+                           text-sm font-medium text-white
+                           transition hover:bg-white/20
+                           disabled:opacity-50">
+
+                                        <flux:icon.video-camera class="size-5" />
+
+                                        Activar cámara
+
+                                    </button>
+                                @endif
+                            @endif
+
+                        </div>
+                    @elseif ($playing && $streamUrl)
                         <div wire:key="customer-player-{{ $camera->id }}-{{ $stream->id }}"
                             class="absolute inset-0">
 
@@ -490,11 +589,11 @@
                     <span class="flex-1 text-sm
                                  text-slate-600 dark:text-zinc-400">
 
-                        {{ $protection['status_label'] ?? 'Sin protección' }}
+                        {{ $privacy ? 'Protección suspendida por privacidad' : $protection['status_label'] ?? 'Sin protección' }}
 
                     </span>
 
-                    @if ($paused)
+                    @if ($paused && !$privacy)
                         <span class="text-xs font-medium text-amber-500">
 
                             Hasta
@@ -510,7 +609,7 @@
                 {{-- ACCIONES RÁPIDAS --}}
                 {{-- ========================================== --}}
 
-                @if ($canManage)
+                @if ($canManage && !$privacy)
                     <div class="grid grid-cols-2 gap-3 p-3">
 
                         {{-- Activar / desactivar protección --}}

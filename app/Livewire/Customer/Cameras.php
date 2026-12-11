@@ -17,6 +17,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Throwable;
+use App\Services\Cameras\CameraActivationService;
 
 #[Layout('components.layouts.customer')]
 class Cameras extends Component
@@ -167,7 +168,6 @@ class Cameras extends Component
     {
         return Camera::query()
             ->accessibleBy($this->actor())
-            ->active()
             ->whereHas('device', function (Builder $query) {
 
                 $query->where('is_active', true)
@@ -178,7 +178,6 @@ class Cameras extends Component
                     );
             });
     }
-
     protected function resolveCamera(
         int $cameraId
     ): Camera {
@@ -250,6 +249,11 @@ class Cameras extends Component
         Camera $camera,
         string $quality
     ): ?CameraStream {
+
+        if (! $camera->is_active || $camera->trashed()) {
+            return null;
+        }
+
         if ($quality === 'main') {
 
             return $camera->mainStream?->is_active
@@ -276,6 +280,19 @@ class Cameras extends Component
         Camera $camera,
         string $quality
     ): bool {
+
+        $camera->refresh();
+
+        if (! $camera->is_active || $camera->trashed()) {
+
+            $this->stopCamera($camera->id);
+
+            $this->errorMessage =
+                'La cámara está desactivada.';
+
+            return false;
+        }
+
         $stream = $this->resolveStream(
             $camera,
             $quality
@@ -1412,6 +1429,116 @@ class Cameras extends Component
         $this->successMessage = null;
     }
 
+    /*
+|--------------------------------------------------------------------------
+| Activar cámara
+|--------------------------------------------------------------------------
+*/
+
+    public function activateCamera(int $cameraId): void
+    {
+        $camera = $this->resolveManageableCamera(
+            $cameraId
+        );
+
+        $this->clearMessages();
+
+        try {
+
+            $result = app(CameraActivationService::class)
+                ->activate($camera);
+
+            if (! ($result['success'] ?? false)) {
+
+                $this->errorMessage =
+                    "No se pudo activar completamente {$camera->name}.";
+
+                return;
+            }
+
+            $this->successMessage =
+                "Cámara activada: {$camera->name}.";
+        } catch (Throwable $exception) {
+
+            report($exception);
+
+            $this->errorMessage =
+                "No se pudo activar {$camera->name}.";
+        }
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Desactivar cámara - Modo privacidad
+|--------------------------------------------------------------------------
+*/
+
+    public function deactivateCamera(int $cameraId): void
+    {
+        $camera = $this->resolveManageableCamera(
+            $cameraId
+        );
+
+        $this->clearMessages();
+
+        // Cerrar el reproductor local.
+
+        $this->stopCamera($cameraId);
+
+        unset($this->qualities[$cameraId]);
+
+        // Cerrar el modal de protección si corresponde
+        // a la cámara que estamos desactivando.
+
+        if ($this->protectionCameraId === $cameraId) {
+            $this->closeProtectionModal();
+        }
+
+        try {
+
+            $result = app(CameraActivationService::class)
+                ->deactivate($camera);
+
+            if (! ($result['success'] ?? false)) {
+
+                $this->errorMessage =
+                    "No se pudo confirmar la privacidad de {$camera->name}. Reintentá la desactivación.";
+
+                return;
+            }
+
+            $this->successMessage =
+                "Modo privacidad activado: {$camera->name}.";
+        } catch (Throwable $exception) {
+
+            report($exception);
+
+            $this->errorMessage =
+                "No se pudo desactivar completamente {$camera->name}.";
+        }
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Alternar privacidad
+|--------------------------------------------------------------------------
+*/
+
+    public function toggleCameraPrivacy(int $cameraId): void
+    {
+        $camera = $this->resolveManageableCamera(
+            $cameraId
+        );
+
+        if ($camera->is_active) {
+
+            $this->deactivateCamera($cameraId);
+
+            return;
+        }
+
+        $this->activateCamera($cameraId);
+    }
     /*
     |--------------------------------------------------------------------------
     | Renderizar vista
