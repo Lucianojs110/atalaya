@@ -31,11 +31,9 @@ class RecordingExecutionService
     ): array {
 
         $process = null;
-
         $absolutePath = null;
-
         $startedAt = null;
-
+        $endedAt = null;
         $interrupted = false;
 
         try {
@@ -113,6 +111,7 @@ class RecordingExecutionService
             */
 
             $camera->refresh();
+            $stream->refresh();
 
             $this->validateCamera($camera, $stream);
 
@@ -166,13 +165,6 @@ class RecordingExecutionService
             |--------------------------------------------------------------------------
             | Supervisar grabación
             |--------------------------------------------------------------------------
-            |
-            | Comprobamos periódicamente si la cámara
-            | continúa habilitada.
-            |
-            | Si el cliente activa privacidad,
-            | solicitamos la finalización de FFmpeg.
-            |
             */
 
             while ($process->isRunning()) {
@@ -195,11 +187,16 @@ class RecordingExecutionService
                         ]
                     );
 
-                    $process->stop(5, 2);
+                    $this->stopProcess($process);
 
                     break;
                 }
             }
+
+            // Registrar el fin de la captura, sin incluir
+            // el tiempo de conversión y generación de miniatura.
+
+            $endedAt = now();
 
             /*
             |--------------------------------------------------------------------------
@@ -239,17 +236,76 @@ class RecordingExecutionService
 
             $metadata = $this->probe($absolutePath);
 
-            $endedAt = now();
+            $originalCodec = $metadata['video_codec'];
+
+            $converted = false;
+
+            /*
+            |--------------------------------------------------------------------------
+            | Compatibilidad con navegadores
+            |--------------------------------------------------------------------------
+            |
+            | H264: conservar el video original.
+            | HEVC: convertir a H264.
+            |
+            */
+
+            if (
+                in_array(
+                    $originalCodec,
+                    ['hevc', 'h265'],
+                    true
+                )
+            ) {
+
+                $converted = $this->convertToH264(
+                    $absolutePath
+                );
+
+                if ($converted) {
+
+                    $metadata = $this->probe(
+                        $absolutePath
+                    );
+                }
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Generar miniatura
+            |--------------------------------------------------------------------------
+            |
+            | Captura en el segundo 2.
+            | Si el video dura menos, utilizar
+            | un fotograma cercano al inicio.
+            |
+            */
+
+            $thumbnailPath = $this->generateThumbnail(
+                $path,
+                $metadata['duration_ms']
+            );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Resultado final
+            |--------------------------------------------------------------------------
+            */
 
             Log::info('Grabación Atalaya finalizada', [
                 'camera_id' => $camera->id,
                 'path' => $path,
                 'size_bytes' => $metadata['size_bytes'],
                 'duration_ms' => $metadata['duration_ms'],
+                'original_codec' => $originalCodec,
+                'video_codec' => $metadata['video_codec'],
+                'converted' => $converted,
+                'thumbnail_path' => $thumbnailPath,
                 'interrupted' => $interrupted,
             ]);
 
             return [
+
                 'success' => true,
 
                 'disk' => $this->storageService
@@ -257,11 +313,17 @@ class RecordingExecutionService
 
                 'path' => $path,
 
+                'thumbnail_path' => $thumbnailPath,
+
                 'started_at' => $startedAt,
 
                 'ended_at' => $endedAt,
 
                 'interrupted' => $interrupted,
+
+                'converted' => $converted,
+
+                'original_codec' => $originalCodec,
 
                 'duration_ms' =>
                 $metadata['duration_ms'],
@@ -292,23 +354,15 @@ class RecordingExecutionService
         } catch (Throwable $exception) {
 
             if ($process?->isRunning()) {
-                $process->stop(5, 2);
+                $this->stopProcess($process);
             }
 
             report($exception);
 
-            /*
-            |--------------------------------------------------------------------------
-            | Conservar archivos ante errores
-            |--------------------------------------------------------------------------
-            |
-            | No eliminamos automáticamente archivos
-            | parciales. Posteriormente podremos evaluar
-            | si son recuperables.
-            |
-            */
+            // No eliminar archivos ante errores.
 
             return [
+
                 'success' => false,
 
                 'disk' => $this->storageService
@@ -316,14 +370,427 @@ class RecordingExecutionService
 
                 'path' => $path,
 
+                'thumbnail_path' => null,
+
                 'started_at' => $startedAt,
 
-                'ended_at' => now(),
+                'ended_at' => $endedAt ?? now(),
 
                 'interrupted' => $interrupted,
 
                 'error' => $exception->getMessage(),
             ];
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Convertir HEVC a H264
+    |--------------------------------------------------------------------------
+    */
+
+    public function convertToH264(
+        string $absolutePath
+    ): bool {
+
+        $temporaryPath = $absolutePath
+            . '.h264.tmp.mp4';
+
+        try {
+
+            if (! is_file($absolutePath)) {
+                return false;
+            }
+
+            $this->validateAvailableSpace(
+                dirname($absolutePath)
+            );
+
+            if (is_file($temporaryPath)) {
+                unlink($temporaryPath);
+            }
+
+            $originalMetadata = $this->probe(
+                $absolutePath
+            );
+
+            $process = new Process([
+
+                config(
+                    'recordings.ffmpeg_path',
+                    'ffmpeg'
+                ),
+
+                '-hide_banner',
+
+                '-loglevel',
+                'error',
+
+                '-nostdin',
+
+                '-y',
+
+                '-threads',
+                '2',
+
+                '-i',
+                $absolutePath,
+
+                '-map',
+                '0:v:0',
+
+                '-map',
+                '0:a:0?',
+
+                '-c:v',
+                'libx264',
+
+                '-preset',
+                'veryfast',
+
+                '-crf',
+                '23',
+
+                '-pix_fmt',
+                'yuv420p',
+
+                '-threads',
+                '2',
+
+                '-c:a',
+                'aac',
+
+                '-b:a',
+                '64k',
+
+                '-movflags',
+                '+faststart',
+
+                '-f',
+                'mp4',
+
+                $temporaryPath,
+            ]);
+
+            $process->setTimeout(120);
+
+            $process->mustRun();
+
+            if (
+                ! is_file($temporaryPath)
+                || filesize($temporaryPath) <= 0
+            ) {
+
+                throw new RuntimeException(
+                    'No se generó el video H264.'
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Verificar conversión
+            |--------------------------------------------------------------------------
+            */
+
+            $metadata = $this->probe(
+                $temporaryPath
+            );
+
+            if ($metadata['video_codec'] !== 'h264') {
+
+                throw new RuntimeException(
+                    'El video convertido no utiliza H264.'
+                );
+            }
+
+            if (
+                abs(
+                    $metadata['duration_ms']
+                        - $originalMetadata['duration_ms']
+                ) > 1000
+            ) {
+
+                throw new RuntimeException(
+                    'La duración del video convertido no coincide.'
+                );
+            }
+
+            if (
+                $originalMetadata['has_audio']
+                && ! $metadata['has_audio']
+            ) {
+
+                throw new RuntimeException(
+                    'El video convertido perdió el audio.'
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Reemplazar original
+            |--------------------------------------------------------------------------
+            |
+            | Solo después de verificar correctamente
+            | el archivo convertido.
+            |
+            */
+
+            if (! rename(
+                $temporaryPath,
+                $absolutePath
+            )) {
+
+                throw new RuntimeException(
+                    'No se pudo reemplazar el video original.'
+                );
+            }
+
+            clearstatcache(true, $absolutePath);
+
+            Log::info(
+                'Grabación convertida a H264',
+                [
+                    'path' => $absolutePath,
+                    'size_bytes' => $metadata['size_bytes'],
+                ]
+            );
+
+            return true;
+        } catch (Throwable $exception) {
+
+            report($exception);
+
+            Log::warning(
+                'No se pudo convertir la grabación a H264',
+                [
+                    'path' => $absolutePath,
+                    'error' => $exception->getMessage(),
+                ]
+            );
+
+            // El video original permanece intacto.
+
+            return false;
+        } finally {
+
+            if (is_file($temporaryPath)) {
+                @unlink($temporaryPath);
+            }
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Generar miniatura JPG
+    |--------------------------------------------------------------------------
+    */
+
+    public function generateThumbnail(
+        string $videoPath,
+        ?int $durationMs = null
+    ): ?string {
+
+        $temporaryPath = null;
+
+        try {
+
+            $absoluteVideoPath = $this->storageService
+                ->absoluteLocalPath($videoPath);
+
+            if (! is_file($absoluteVideoPath)) {
+                return null;
+            }
+
+            if ($durationMs === null) {
+
+                $metadata = $this->probe(
+                    $absoluteVideoPath
+                );
+
+                $durationMs =
+                    $metadata['duration_ms'];
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Seleccionar segundo de captura
+            |--------------------------------------------------------------------------
+            */
+
+            $second = $durationMs > 2100
+                ? 2.0
+                : max(
+                    0,
+                    ($durationMs / 1000) / 2
+                );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Generar ruta de miniatura
+            |--------------------------------------------------------------------------
+            */
+
+            $thumbnailPath = dirname($videoPath)
+                . '/'
+                . pathinfo(
+                    $videoPath,
+                    PATHINFO_FILENAME
+                )
+                . '.jpg';
+
+            $absoluteThumbnailPath = $this->storageService
+                ->prepareLocalPath($thumbnailPath);
+
+            $temporaryPath = $absoluteThumbnailPath
+                . '.tmp.jpg';
+
+            /*
+            |--------------------------------------------------------------------------
+            | Extraer fotograma
+            |--------------------------------------------------------------------------
+            */
+
+            $process = new Process([
+
+                config(
+                    'recordings.ffmpeg_path',
+                    'ffmpeg'
+                ),
+
+                '-hide_banner',
+
+                '-loglevel',
+                'error',
+
+                '-nostdin',
+
+                '-y',
+
+                '-ss',
+                (string) $second,
+
+                '-threads',
+                '2',
+
+                '-i',
+                $absoluteVideoPath,
+
+                '-map',
+                '0:v:0',
+
+                '-frames:v',
+                '1',
+
+                '-vf',
+                "scale='min(640,iw)':-2",
+
+                '-q:v',
+                '3',
+
+                '-threads',
+                '1',
+
+                '-f',
+                'image2',
+
+                $temporaryPath,
+            ]);
+
+            $process->setTimeout(30);
+
+            $process->mustRun();
+
+            if (
+                ! is_file($temporaryPath)
+                || filesize($temporaryPath) <= 0
+                || @getimagesize($temporaryPath) === false
+            ) {
+
+                throw new RuntimeException(
+                    'No se pudo generar una miniatura válida.'
+                );
+            }
+
+            if (! rename(
+                $temporaryPath,
+                $absoluteThumbnailPath
+            )) {
+
+                throw new RuntimeException(
+                    'No se pudo guardar la miniatura.'
+                );
+            }
+
+            Log::info(
+                'Miniatura de grabación generada',
+                [
+                    'video_path' => $videoPath,
+                    'thumbnail_path' => $thumbnailPath,
+                    'second' => $second,
+                ]
+            );
+
+            return $thumbnailPath;
+        } catch (Throwable $exception) {
+
+            report($exception);
+
+            // Un fallo de miniatura no invalida el video.
+
+            return null;
+        } finally {
+
+            if (
+                $temporaryPath
+                && is_file($temporaryPath)
+            ) {
+                @unlink($temporaryPath);
+            }
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Detener FFmpeg
+    |--------------------------------------------------------------------------
+    */
+
+    protected function stopProcess(
+        Process $process
+    ): void {
+
+        if (! $process->isRunning()) {
+            return;
+        }
+
+        try {
+
+            if (DIRECTORY_SEPARATOR === '/') {
+
+                // SIGINT permite finalizar el contenedor MP4.
+
+                $process->signal(2);
+
+                $deadline = microtime(true) + 5;
+
+                while (
+                    $process->isRunning()
+                    && microtime(true) < $deadline
+                ) {
+                    usleep(100000);
+                }
+            }
+
+            if ($process->isRunning()) {
+                $process->stop(3);
+            }
+        } catch (Throwable $exception) {
+
+            report($exception);
+
+            if ($process->isRunning()) {
+                $process->stop(0);
+            }
         }
     }
 
@@ -338,7 +805,9 @@ class RecordingExecutionService
         CameraStream $stream
     ): void {
 
-        if (! $this->isCameraOperational($camera->id)) {
+        if (! $this->isCameraOperational(
+            $camera->id
+        )) {
 
             throw new RuntimeException(
                 'La cámara está desactivada o no disponible.'
