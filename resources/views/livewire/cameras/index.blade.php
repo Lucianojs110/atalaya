@@ -471,22 +471,27 @@
                                     {{-- Protección rápida --}}
                                     @if ($canManage)
                                         <button type="button" wire:click="toggleCameraProtection({{ $camera->id }})"
-                                            wire:loading.attr="disabled"
+                                            wire:loading.attr="disabled" wire:target="toggleCameraProtection"
                                             wire:confirm="{{ $protectionEnabled ? '¿Deshabilitar la protección de esta cámara?' : '¿Habilitar la protección de esta cámara?' }}"
                                             title="{{ $protection['status_label'] ?? 'Configurar protección' }}"
                                             aria-label="Cambiar protección" @class([
-                                                'rounded-md p-1.5 transition hover:bg-zinc-200 dark:hover:bg-zinc-700',
-                                                'text-green-500' => $protected,
-                                                'text-amber-500' => $protectionEnabled && !$protected,
-                                                'text-zinc-400' => !$protectionEnabled,
+                                                'inline-flex size-11 shrink-0 items-center justify-center rounded-lg transition sm:size-8',
+                                                'disabled:cursor-wait disabled:opacity-50',
+                                            
+                                                'bg-green-500/10 text-green-500 hover:bg-green-500/20' => $protected,
+                                            
+                                                'bg-amber-500/10 text-amber-500 hover:bg-amber-500/20' =>
+                                                    $protectionEnabled && !$protected,
+                                            
+                                                'bg-zinc-100 text-zinc-500 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-700' => !$protectionEnabled,
                                             ])>
 
                                             @if ($cameraPaused)
-                                                <flux:icon.clock class="size-4" />
+                                                <flux:icon.clock class="size-5 sm:size-4" />
                                             @elseif ($protectionEnabled)
-                                                <flux:icon.shield-check class="size-4" />
+                                                <flux:icon.shield-check class="size-5 sm:size-4" />
                                             @else
-                                                <flux:icon.shield-exclamation class="size-4" />
+                                                <flux:icon.shield-exclamation class="size-5 sm:size-4" />
                                             @endif
 
                                         </button>
