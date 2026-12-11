@@ -65,6 +65,23 @@ class Cameras extends Component
 
     public ?string $protectionModalError = null;
 
+
+    public bool $protectionAllDay = false;
+
+    public array $specialSchedules = [];
+
+    #[Locked]
+    public array $inactiveProtectionSchedules = [];
+
+    #[Locked]
+    public ?int $editingProtectionDay = null;
+
+    public bool $specialAllDay = false;
+
+    public string $specialStartTime = '20:00';
+
+    public string $specialEndTime = '07:00';
+
     /*
     |--------------------------------------------------------------------------
     | Inicialización
@@ -481,17 +498,13 @@ class Cameras extends Component
     protected function loadProtectionSchedule(
         Camera $camera
     ): void {
-        $service = app(
-            CameraProtectionService::class
-        );
-
-        $settings = $service->getSettings($camera);
+        $settings = app(CameraProtectionService::class)
+            ->getSettings($camera);
 
         $this->protectionScheduleVersion =
             $this->scheduleVersion($settings);
 
         if (! $settings) {
-
             $this->protectionMode =
                 CameraProtectionSetting::MODE_ALWAYS;
 
@@ -502,41 +515,31 @@ class Cameras extends Component
 
         $this->protectionMode = $settings->mode;
 
-        $schedules = app(
-            ProtectionScheduleService::class
-        )->getSchedules($settings);
+        $schedules = app(ProtectionScheduleService::class)
+            ->getSchedules($settings);
+
+        $this->inactiveProtectionSchedules = $schedules
+            ->filter(fn($schedule) => ! $schedule->is_active)
+            ->map(fn($schedule) => [
+                'day_of_week' => (int) $schedule->day_of_week,
+                'start_time' => substr((string) $schedule->start_time, 0, 5),
+                'end_time' => substr((string) $schedule->end_time, 0, 5),
+                'is_active' => false,
+            ])
+            ->values()
+            ->all();
 
         $activeSchedules = $schedules
-            ->filter(
-                fn($schedule) => $schedule->is_active
-            )
+            ->filter(fn($schedule) => $schedule->is_active)
             ->values();
 
         if ($activeSchedules->isEmpty()) {
-
             $this->protectionDays = $settings->isAlways()
                 ? range(1, 7)
                 : [];
 
-            $this->hasAdvancedSchedules =
-                $schedules->isNotEmpty();
-
             return;
         }
-
-        $firstSchedule = $activeSchedules->first();
-
-        $this->protectionStartTime = substr(
-            (string) $firstSchedule->start_time,
-            0,
-            5
-        );
-
-        $this->protectionEndTime = substr(
-            (string) $firstSchedule->end_time,
-            0,
-            5
-        );
 
         $this->protectionDays = $activeSchedules
             ->pluck('day_of_week')
@@ -547,43 +550,75 @@ class Cameras extends Component
             ->all();
 
         /*
-        |--------------------------------------------------------------------------
-        | Detectar horarios avanzados
-        |--------------------------------------------------------------------------
-        |
-        | El modal simplificado permite una misma
-        | franja horaria para varios días.
-        |
-        | Si el instalador configuró horarios distintos,
-        | no deben reemplazarse sin confirmación.
-        |
-        */
+    |--------------------------------------------------------------------------
+    | Identificar el horario general
+    |--------------------------------------------------------------------------
+    */
 
-        $differentTimeRanges = $activeSchedules
-            ->map(fn($schedule) => implode('|', [
-                substr((string) $schedule->start_time, 0, 5),
-                substr((string) $schedule->end_time, 0, 5),
+        $groups = $activeSchedules
+            ->groupBy(fn($schedule) => implode('|', [
+                $schedule->start_time,
+                $schedule->end_time,
             ]))
-            ->unique()
-            ->count();
-
-        $multipleSchedulesPerDay = $activeSchedules
-            ->groupBy('day_of_week')
-            ->contains(
-                fn($group) => $group->count() > 1
+            ->sortByDesc(
+                fn($group) => $group
+                    ->pluck('day_of_week')
+                    ->unique()
+                    ->count()
             );
 
-        $hasInactiveSchedules = $schedules
-            ->contains(
-                fn($schedule) => ! $schedule->is_active
-            );
+        $generalSchedule = $groups->first()->first();
 
-        $this->hasAdvancedSchedules =
-            $differentTimeRanges > 1
-            || $multipleSchedulesPerDay
-            || $hasInactiveSchedules;
+        $this->protectionAllDay =
+            $generalSchedule->isAllDay();
+
+        $this->protectionStartTime = $this->protectionAllDay
+            ? '20:00'
+            : substr((string) $generalSchedule->start_time, 0, 5);
+
+        $this->protectionEndTime = $this->protectionAllDay
+            ? '07:00'
+            : substr((string) $generalSchedule->end_time, 0, 5);
+
+        /*
+    |--------------------------------------------------------------------------
+    | Cargar horarios especiales
+    |--------------------------------------------------------------------------
+    */
+
+        foreach (
+            $activeSchedules->groupBy('day_of_week')
+            as $day => $daySchedules
+        ) {
+            if ($daySchedules->count() > 1) {
+                $this->hasAdvancedSchedules = true;
+            }
+
+            $schedule = $daySchedules->first();
+
+            $sameAsGeneral =
+                $schedule->start_time === $generalSchedule->start_time
+                && $schedule->end_time === $generalSchedule->end_time;
+
+            if ($sameAsGeneral) {
+                continue;
+            }
+
+            $allDay = $schedule->isAllDay();
+
+            $this->specialSchedules[(int) $day] = [
+                'all_day' => $allDay,
+
+                'start_time' => $allDay
+                    ? '20:00'
+                    : substr((string) $schedule->start_time, 0, 5),
+
+                'end_time' => $allDay
+                    ? '07:00'
+                    : substr((string) $schedule->end_time, 0, 5),
+            ];
+        }
     }
-
     /*
     |--------------------------------------------------------------------------
     | Versión de los horarios
@@ -593,6 +628,9 @@ class Cameras extends Component
     | otro panel mientras el modal está abierto.
     |
     */
+
+
+
 
     protected function scheduleVersion(
         ?CameraProtectionSetting $settings
@@ -730,114 +768,246 @@ class Cameras extends Component
         $this->protectionModalError = null;
     }
 
+    public function updatedProtectionAllDay(): void
+    {
+        $this->resetValidation();
+
+        $this->protectionModalError = null;
+
+        if (
+            ! $this->protectionAllDay
+            && $this->protectionStartTime === '00:00'
+            && $this->protectionEndTime === '00:00'
+        ) {
+            $this->protectionStartTime = '20:00';
+
+            $this->protectionEndTime = '07:00';
+        }
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Guardar configuración de protección
     |--------------------------------------------------------------------------
     */
-
     public function saveProtectionSchedule(): void
     {
-        abort_unless(
-            $this->showProtectionModal
-                && $this->protectionCameraId,
-            404
-        );
-
-        $camera = $this->resolveManageableCamera(
-            $this->protectionCameraId
-        );
+        $camera = $this->authorizeProtectionForm();
 
         $this->protectionModalError = null;
 
         $this->resetValidation();
 
-        $validated = $this->validate([
+        $rules = [
             'protectionMode' => [
                 'required',
                 'in:always,scheduled',
             ],
+        ];
 
-            'protectionDays' => [
-                'required_if:protectionMode,scheduled',
-                'array',
-                'max:7',
-            ],
-
-            'protectionDays.*' => [
-                'required',
-                'integer',
-                'between:1,7',
-                'distinct',
-            ],
-
-            'protectionStartTime' => [
-                'required_if:protectionMode,scheduled',
-                'date_format:H:i',
-            ],
-
-            'protectionEndTime' => [
-                'required_if:protectionMode,scheduled',
-                'date_format:H:i',
-            ],
-
-            'replaceAdvancedSchedules' => [
-                'boolean',
-            ],
-        ], [
-            'protectionDays.required_if' =>
-            'Seleccioná al menos un día.',
-
-            'protectionDays.*.between' =>
-            'El día seleccionado no es válido.',
-
-            'protectionStartTime.required_if' =>
-            'Indicá la hora de activación.',
-
-            'protectionEndTime.required_if' =>
-            'Indicá la hora de desactivación.',
-
-            'protectionStartTime.date_format' =>
-            'La hora de activación no es válida.',
-
-            'protectionEndTime.date_format' =>
-            'La hora de desactivación no es válida.',
-        ]);
-
-        $scheduled = $validated['protectionMode']
+        $scheduled = $this->protectionMode
             === CameraProtectionSetting::MODE_SCHEDULED;
 
         if ($scheduled) {
+            $rules = array_merge($rules, [
 
-            if (empty($validated['protectionDays'])) {
+                'protectionDays' => [
+                    'required',
+                    'array',
+                    'min:1',
+                    'max:7',
+                ],
 
-                throw ValidationException::withMessages([
-                    'protectionDays' =>
-                    'Seleccioná al menos un día.',
-                ]);
+                'protectionDays.*' => [
+                    'required',
+                    'integer',
+                    'between:1,7',
+                    'distinct',
+                ],
+
+                'protectionAllDay' => [
+                    'required',
+                    'boolean',
+                ],
+
+                'specialSchedules' => [
+                    'present',
+                    'array',
+                    'max:7',
+                ],
+
+                'specialSchedules.*' => [
+                    'required',
+                    'array:all_day,start_time,end_time',
+                ],
+
+                'specialSchedules.*.all_day' => [
+                    'required',
+                    'boolean',
+                ],
+
+                'specialSchedules.*.start_time' => [
+                    'required',
+                    'date_format:H:i',
+                ],
+
+                'specialSchedules.*.end_time' => [
+                    'required',
+                    'date_format:H:i',
+                ],
+
+                'replaceAdvancedSchedules' => [
+                    'required',
+                    'boolean',
+                ],
+            ]);
+
+            if (! $this->protectionAllDay) {
+                $rules['protectionStartTime'] = [
+                    'required',
+                    'date_format:H:i',
+                ];
+
+                $rules['protectionEndTime'] = [
+                    'required',
+                    'date_format:H:i',
+                    'different:protectionStartTime',
+                ];
             }
+        }
 
-            if (
-                $validated['protectionStartTime']
-                === $validated['protectionEndTime']
-            ) {
+        $validated = $this->validate($rules, [
+            'protectionDays.required' =>
+            'Seleccioná al menos un día.',
 
-                throw ValidationException::withMessages([
-                    'protectionEndTime' =>
-                    'Las horas de activación y desactivación no pueden ser iguales.',
-                ]);
-            }
+            'protectionEndTime.different' =>
+            'Las horas deben ser diferentes. Para proteger las 24 horas, seleccioná Todo el día.',
+        ]);
+
+        $normalized = [];
+
+        if ($scheduled) {
+
+            /*
+        |--------------------------------------------------------------------------
+        | Proteger horarios avanzados
+        |--------------------------------------------------------------------------
+        */
 
             if (
                 $this->hasAdvancedSchedules
-                && ! $validated['replaceAdvancedSchedules']
+                && ! $this->replaceAdvancedSchedules
             ) {
-
                 throw ValidationException::withMessages([
                     'replaceAdvancedSchedules' =>
-                    'Confirmá que querés reemplazar los horarios avanzados.',
+                    'Existen varias franjas para un mismo día. Confirmá que querés simplificarlas.',
                 ]);
             }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Validar horarios especiales
+        |--------------------------------------------------------------------------
+        */
+
+            foreach ($validated['specialSchedules'] as $day => $special) {
+
+                if (
+                    ! in_array(
+                        (string) $day,
+                        ['1', '2', '3', '4', '5', '6', '7'],
+                        true
+                    )
+                ) {
+                    throw ValidationException::withMessages([
+                        'specialSchedules' =>
+                        'Existe un día personalizado inválido.',
+                    ]);
+                }
+
+                if (
+                    ! $special['all_day']
+                    && $special['start_time'] === $special['end_time']
+                ) {
+                    throw ValidationException::withMessages([
+                        "specialSchedules.{$day}.end_time" =>
+                        'Las horas del horario especial deben ser diferentes.',
+                    ]);
+                }
+            }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Construir horario individual de cada día
+        |--------------------------------------------------------------------------
+        */
+
+            foreach ($validated['protectionDays'] as $day) {
+
+                $day = (int) $day;
+
+                $special = $validated['specialSchedules'][$day]
+                    ?? null;
+
+                $allDay = $special !== null
+                    ? (bool) $special['all_day']
+                    : (bool) $validated['protectionAllDay'];
+
+                if ($allDay) {
+                    $startTime = '00:00';
+                    $endTime = '00:00';
+                } elseif ($special !== null) {
+                    $startTime = $special['start_time'];
+                    $endTime = $special['end_time'];
+                } else {
+                    $startTime = $validated['protectionStartTime'];
+                    $endTime = $validated['protectionEndTime'];
+                }
+
+                $normalized[] = [
+                    'day_of_week' => $day,
+
+                    'start_time' => $startTime,
+
+                    'end_time' => $endTime,
+
+                    'is_active' => true,
+                ];
+            }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Conservar horarios inactivos
+        |--------------------------------------------------------------------------
+        */
+
+            $activeKeys = collect($normalized)
+                ->map(fn($schedule) => implode('|', [
+                    $schedule['day_of_week'],
+                    $schedule['start_time'],
+                    $schedule['end_time'],
+                ]))
+                ->all();
+
+            $inactive = collect(
+                $this->inactiveProtectionSchedules
+            )
+                ->reject(fn($schedule) => in_array(
+                    implode('|', [
+                        $schedule['day_of_week'],
+                        $schedule['start_time'],
+                        $schedule['end_time'],
+                    ]),
+                    $activeKeys,
+                    true
+                ))
+                ->values()
+                ->all();
+
+            $normalized = array_merge(
+                $normalized,
+                $inactive
+            );
         }
 
         try {
@@ -845,7 +1015,8 @@ class Cameras extends Component
             DB::transaction(function () use (
                 $camera,
                 $validated,
-                $scheduled
+                $scheduled,
+                $normalized
             ) {
 
                 $protectionService = app(
@@ -862,16 +1033,15 @@ class Cameras extends Component
                     ->first();
 
                 /*
-                |--------------------------------------------------------------------------
-                | Verificar cambios concurrentes
-                |--------------------------------------------------------------------------
-                */
+            |--------------------------------------------------------------------------
+            | Evitar sobrescribir cambios concurrentes
+            |--------------------------------------------------------------------------
+            */
 
                 if (
                     $this->scheduleVersion($settings)
                     !== $this->protectionScheduleVersion
                 ) {
-
                     throw ValidationException::withMessages([
                         'protectionMode' =>
                         'La configuración cambió desde otro panel. Cerrá y volvé a abrir el modal.',
@@ -879,7 +1049,6 @@ class Cameras extends Component
                 }
 
                 if (! $settings) {
-
                     $settings = $protectionService
                         ->getOrCreateSettings($camera);
                 }
@@ -890,17 +1059,10 @@ class Cameras extends Component
                     ->firstOrFail();
 
                 /*
-                |--------------------------------------------------------------------------
-                | Guardar modalidad
-                |--------------------------------------------------------------------------
-                |
-                | No modificamos las detecciones,
-                | destinatarios, sirena ni grabaciones.
-                |
-                | Tampoco alteramos el estado habilitado
-                | ni las pausas existentes.
-                |
-                */
+            |--------------------------------------------------------------------------
+            | Guardar modalidad
+            |--------------------------------------------------------------------------
+            */
 
                 $settings->update([
                     'mode' => $validated['protectionMode'],
@@ -909,39 +1071,17 @@ class Cameras extends Component
                 ]);
 
                 /*
-                |--------------------------------------------------------------------------
-                | Guardar días y horarios
-                |--------------------------------------------------------------------------
-                */
+            |--------------------------------------------------------------------------
+            | Guardar horarios
+            |--------------------------------------------------------------------------
+            */
 
                 if ($scheduled) {
-
-                    $days = collect(
-                        $validated['protectionDays']
-                    )
-                        ->map(fn($day) => (int) $day)
-                        ->unique()
-                        ->sort()
-                        ->values()
-                        ->all();
-
-                    $scheduleService->setWeeklySchedule(
+                    $scheduleService->replaceSchedules(
                         $settings,
-                        $days,
-                        $validated['protectionStartTime'],
-                        $validated['protectionEndTime']
+                        $normalized
                     );
                 }
-
-                /*
-                |--------------------------------------------------------------------------
-                | Modalidad permanente
-                |--------------------------------------------------------------------------
-                |
-                | Conservamos los horarios anteriores.
-                | Así pueden recuperarse posteriormente.
-                |
-                */
             });
 
             $this->closeProtectionModal();
@@ -964,7 +1104,6 @@ class Cameras extends Component
                 'No se pudieron guardar los horarios de protección.';
         }
     }
-
     /*
     |--------------------------------------------------------------------------
     | Cerrar modal
@@ -1004,9 +1143,23 @@ class Cameras extends Component
 
         $this->protectionDays = [];
 
+        $this->protectionAllDay = false;
+
         $this->protectionStartTime = '20:00';
 
         $this->protectionEndTime = '07:00';
+
+        $this->specialSchedules = [];
+
+        $this->inactiveProtectionSchedules = [];
+
+        $this->editingProtectionDay = null;
+
+        $this->specialAllDay = false;
+
+        $this->specialStartTime = '20:00';
+
+        $this->specialEndTime = '07:00';
 
         $this->hasAdvancedSchedules = false;
 
@@ -1333,5 +1486,162 @@ class Cameras extends Component
                 ProtectionScheduleService::class
             )->availableDays(),
         ]);
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Validar acceso al formulario de protección
+|--------------------------------------------------------------------------
+*/
+
+    protected function authorizeProtectionForm(): Camera
+    {
+        abort_unless(
+            $this->showProtectionModal
+                && $this->protectionCameraId,
+            404
+        );
+
+        return $this->resolveManageableCamera(
+            $this->protectionCameraId
+        );
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Abrir configuración especial de un día
+|--------------------------------------------------------------------------
+*/
+
+    public function openSpecialSchedule(int $day): void
+    {
+        $this->authorizeProtectionForm();
+
+        abort_unless($day >= 1 && $day <= 7, 422);
+
+        $this->resetValidation();
+
+        $this->editingProtectionDay = $day;
+
+        $schedule = $this->specialSchedules[$day] ?? null;
+
+        $this->specialAllDay = (bool) (
+            $schedule['all_day']
+            ?? $this->protectionAllDay
+        );
+
+        $this->specialStartTime =
+            $schedule['start_time']
+            ?? $this->protectionStartTime;
+
+        $this->specialEndTime =
+            $schedule['end_time']
+            ?? $this->protectionEndTime;
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Aplicar horario especial
+|--------------------------------------------------------------------------
+*/
+
+    public function saveSpecialSchedule(): void
+    {
+        $this->authorizeProtectionForm();
+
+        $day = $this->editingProtectionDay;
+
+        abort_unless(
+            $day !== null
+                && $day >= 1
+                && $day <= 7,
+            422
+        );
+
+        $rules = [
+            'specialAllDay' => 'required|boolean',
+        ];
+
+        if (! $this->specialAllDay) {
+            $rules['specialStartTime'] =
+                'required|date_format:H:i';
+
+            $rules['specialEndTime'] =
+                'required|date_format:H:i|different:specialStartTime';
+        }
+
+        $this->validate($rules, [
+            'specialEndTime.different' =>
+            'Las horas de inicio y fin deben ser diferentes.',
+        ]);
+
+        $this->specialSchedules[$day] = [
+            'all_day' => $this->specialAllDay,
+
+            'start_time' => $this->specialAllDay
+                ? '20:00'
+                : $this->specialStartTime,
+
+            'end_time' => $this->specialAllDay
+                ? '07:00'
+                : $this->specialEndTime,
+        ];
+
+        // Al personalizar un día, queda seleccionado.
+
+        if (! in_array($day, $this->protectionDays)) {
+            $this->protectionDays[] = $day;
+        }
+
+        $this->protectionDays = collect(
+            $this->protectionDays
+        )
+            ->map(fn($value) => (int) $value)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        ksort($this->specialSchedules);
+
+        $this->closeSpecialSchedule();
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Eliminar horario especial
+|--------------------------------------------------------------------------
+*/
+
+    public function removeSpecialSchedule(int $day): void
+    {
+        $this->authorizeProtectionForm();
+
+        abort_unless($day >= 1 && $day <= 7, 422);
+
+        unset($this->specialSchedules[$day]);
+
+        if ($this->editingProtectionDay === $day) {
+            $this->closeSpecialSchedule();
+        }
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Cerrar configuración especial
+|--------------------------------------------------------------------------
+*/
+
+    public function closeSpecialSchedule(): void
+    {
+        $this->editingProtectionDay = null;
+
+        $this->specialAllDay = false;
+
+        $this->specialStartTime = '20:00';
+
+        $this->specialEndTime = '07:00';
+
+        $this->resetValidation();
     }
 }

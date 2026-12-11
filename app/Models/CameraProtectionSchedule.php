@@ -81,14 +81,43 @@ class CameraProtectionSchedule extends Model
 
     /*
     |--------------------------------------------------------------------------
-    | Métodos
+    | Día completo
+    |--------------------------------------------------------------------------
+    */
+
+    public function isAllDay(): bool
+    {
+        return in_array(
+            $this->start_time,
+            ['00:00', '00:00:00'],
+            true
+        ) && in_array(
+            $this->end_time,
+            ['00:00', '00:00:00'],
+            true
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Horario nocturno
     |--------------------------------------------------------------------------
     */
 
     public function crossesMidnight(): bool
     {
+        if ($this->isAllDay()) {
+            return false;
+        }
+
         return $this->end_time < $this->start_time;
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Evaluar horario de protección
+    |--------------------------------------------------------------------------
+    */
 
     public function matches(CarbonInterface $date): bool
     {
@@ -96,18 +125,33 @@ class CameraProtectionSchedule extends Model
             return false;
         }
 
+        $day = $date->dayOfWeekIso;
+
+        $time = $date->format('H:i:s');
+
+        // Protección durante todo el día seleccionado.
+
+        if ($this->isAllDay()) {
+            return $day === $this->day_of_week;
+        }
+
+        // Rechazar horarios iguales que no representen
+        // un día completo.
+
         if ($this->start_time === $this->end_time) {
             return false;
         }
 
-        $day = $date->dayOfWeekIso;
-        $time = $date->format('H:i:s');
+        // Horario dentro del mismo día.
 
         if (! $this->crossesMidnight()) {
+
             return $day === $this->day_of_week
                 && $time >= $this->start_time
                 && $time < $this->end_time;
         }
+
+        // Horario que continúa al día siguiente.
 
         $nextDay = $this->day_of_week === 7
             ? 1
@@ -144,8 +188,17 @@ class CameraProtectionSchedule extends Model
 
     public function getTimeLabelAttribute(): string
     {
+        if ($this->isAllDay()) {
+            return 'Todo el día';
+        }
+
         return substr($this->start_time, 0, 5)
             . ' - '
             . substr($this->end_time, 0, 5);
+    }
+
+    public function getIsAllDayAttribute(): bool
+    {
+        return $this->isAllDay();
     }
 }

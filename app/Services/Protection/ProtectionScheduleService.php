@@ -70,6 +70,27 @@ class ProtectionScheduleService
 
     /*
     |--------------------------------------------------------------------------
+    | Identificar horario de día completo
+    |--------------------------------------------------------------------------
+    */
+
+    public function isAllDaySchedule(
+        string $startTime,
+        string $endTime
+    ): bool {
+        return in_array(
+            $startTime,
+            ['00:00', '00:00:00'],
+            true
+        ) && in_array(
+            $endTime,
+            ['00:00', '00:00:00'],
+            true
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | Guardar horarios
     |--------------------------------------------------------------------------
     */
@@ -81,7 +102,10 @@ class ProtectionScheduleService
         $validated = Validator::make(
             ['schedules' => $schedules],
             [
-                'schedules' => ['present', 'array'],
+                'schedules' => [
+                    'present',
+                    'array',
+                ],
 
                 'schedules.*.day_of_week' => [
                     'required',
@@ -110,23 +134,57 @@ class ProtectionScheduleService
 
         foreach ($validated['schedules'] as $index => $schedule) {
 
-            if ($schedule['start_time'] === $schedule['end_time']) {
+            $startTime = $schedule['start_time'];
+
+            $endTime = $schedule['end_time'];
+
+            $allDay = $this->isAllDaySchedule(
+                $startTime,
+                $endTime
+            );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Validar horarios
+            |--------------------------------------------------------------------------
+            |
+            | 00:00 - 00:00 representa un día completo.
+            |
+            | Los demás horarios con inicio y fin iguales
+            | continúan siendo inválidos.
+            |
+            */
+
+            if (
+                $startTime === $endTime
+                && ! $allDay
+            ) {
                 throw ValidationException::withMessages([
                     "schedules.{$index}.end_time" =>
-                    'La hora de inicio y fin no pueden ser iguales.',
+                    'La hora de inicio y fin no pueden ser iguales, excepto para protección durante todo el día.',
                 ]);
             }
 
             $normalized[] = [
-                'day_of_week' => (int) $schedule['day_of_week'],
+                'day_of_week' =>
+                (int) $schedule['day_of_week'],
 
-                'start_time' => $schedule['start_time'] . ':00',
+                'start_time' =>
+                $startTime . ':00',
 
-                'end_time' => $schedule['end_time'] . ':00',
+                'end_time' =>
+                $endTime . ':00',
 
-                'is_active' => $schedule['is_active'] ?? true,
+                'is_active' =>
+                (bool) ($schedule['is_active'] ?? true),
             ];
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Eliminar horarios duplicados
+        |--------------------------------------------------------------------------
+        */
 
         $normalized = collect($normalized)
             ->unique(fn(array $schedule) => implode('|', [
@@ -137,6 +195,12 @@ class ProtectionScheduleService
             ]))
             ->values()
             ->all();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Guardar dentro de una transacción
+        |--------------------------------------------------------------------------
+        */
 
         return DB::transaction(function () use (
             $settings,
@@ -152,7 +216,9 @@ class ProtectionScheduleService
             $lockedSettings->schedules()
                 ->createMany($normalized);
 
-            return $this->getSchedules($lockedSettings);
+            return $this->getSchedules(
+                $lockedSettings
+            );
         });
     }
 
@@ -171,10 +237,14 @@ class ProtectionScheduleService
         $schedules = [];
 
         foreach ($days as $day) {
+
             $schedules[] = [
                 'day_of_week' => $day,
+
                 'start_time' => $startTime,
+
                 'end_time' => $endTime,
+
                 'is_active' => true,
             ];
         }
@@ -187,6 +257,28 @@ class ProtectionScheduleService
 
     /*
     |--------------------------------------------------------------------------
+    | Configurar días completos
+    |--------------------------------------------------------------------------
+    |
+    | Permite proteger durante las 24 horas
+    | únicamente los días seleccionados.
+    |
+    */
+
+    public function setAllDaySchedule(
+        CameraProtectionSetting $settings,
+        array $days
+    ): Collection {
+        return $this->setWeeklySchedule(
+            $settings,
+            $days,
+            '00:00',
+            '00:00'
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | Eliminar horarios
     |--------------------------------------------------------------------------
     */
@@ -194,7 +286,10 @@ class ProtectionScheduleService
     public function clearSchedules(
         CameraProtectionSetting $settings
     ): void {
-        $this->replaceSchedules($settings, []);
+        $this->replaceSchedules(
+            $settings,
+            []
+        );
     }
 
     /*
