@@ -1,47 +1,170 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+
 use App\Livewire\Sites\Index as SitesIndex;
 use App\Livewire\Sites\Show as SitesShow;
+
 use App\Livewire\Cameras\Index as CamerasIndex;
 use App\Livewire\Devices\Index as DevicesIndex;
 use App\Livewire\Users\Index as UsersIndex;
 use App\Livewire\Settings\Index as SettingsIndex;
+
+use App\Livewire\Customer\Dashboard as CustomerDashboard;
+use App\Livewire\Customer\Cameras as CustomerCameras;
+use App\Livewire\Customer\Events as CustomerEvents;
+
 use App\Http\Controllers\Streaming\MediaMTXController;
+use App\Livewire\Customer\Recordings as CustomerRecordings;
+
+use App\Http\Controllers\Customer\MediaController;
+/*
+|--------------------------------------------------------------------------
+| Inicio
+|--------------------------------------------------------------------------
+*/
 
 Route::get('/', function () {
-    return redirect()->route('login');
+
+    return auth()->check()
+        ? redirect()->route('dashboard')
+        : redirect()->route('login');
 });
 
-Route::view('/dashboard', 'dashboard')
+/*
+|--------------------------------------------------------------------------
+| Dashboard según rol
+|--------------------------------------------------------------------------
+*/
+
+Route::get('/dashboard', function () {
+
+    $user = auth()->user();
+
+    // Administradores e instaladores.
+
+    if ($user->hasAnyRole([
+        'super_admin',
+        'installer',
+    ])) {
+
+        return view('dashboard');
+    }
+
+    // Operadores de monitoreo.
+
+    if ($user->hasRole('operator')) {
+
+        return redirect()->route('cameras.index');
+    }
+
+    // Clientes y visualizadores.
+
+    if ($user->hasAnyRole([
+        'customer',
+        'viewer',
+    ])) {
+
+        return redirect()->route('customer.dashboard');
+    }
+
+    abort(403, 'El usuario no tiene un rol habilitado.');
+})
     ->middleware('auth')
     ->name('dashboard');
 
+/*
+|--------------------------------------------------------------------------
+| Rutas autenticadas
+|--------------------------------------------------------------------------
+*/
+
 Route::middleware(['auth'])->group(function () {
 
+    Route::prefix('customer')
+        ->name('customer.')
+        ->middleware('role:customer|viewer|super_admin')
+        ->group(function () {
+
+            Route::get('/', CustomerDashboard::class)
+                ->name('dashboard');
+
+            Route::get('/cameras', CustomerCameras::class)
+                ->name('cameras');
+
+            Route::get('/events', CustomerEvents::class)
+                ->name('events');
+
+            Route::get('/recordings', CustomerRecordings::class)
+                ->name('recordings');
+
+            /*
+        |--------------------------------------------------------------------------
+        | Archivos multimedia privados
+        |--------------------------------------------------------------------------
+        */
+
+            Route::get(
+                '/events/{event}/snapshot',
+                [MediaController::class, 'snapshot']
+            )
+                ->whereUuid('event')
+                ->name('events.snapshot');
+
+            Route::get(
+                '/recordings/{recording}/video',
+                [MediaController::class, 'video']
+            )
+                ->whereUuid('recording')
+                ->name('recordings.video');
+
+            Route::get(
+                '/recordings/{recording}/thumbnail',
+                [MediaController::class, 'thumbnail']
+            )
+                ->whereUuid('recording')
+                ->name('recordings.thumbnail');
+
+            Route::get(
+                '/recordings/{recording}/download',
+                [MediaController::class, 'download']
+            )
+                ->whereUuid('recording')
+                ->name('recordings.download');
+        });
     /*
     |--------------------------------------------------------------------------
-    | Instalaciones
+    | Panel profesional
     |--------------------------------------------------------------------------
     */
 
-    Route::get('/sites', SitesIndex::class)
-        ->name('sites.index');
+    Route::middleware(
+        'role:super_admin|installer|operator'
+    )->group(function () {
 
-    Route::get('/sites/{site}', SitesShow::class)
-        ->name('sites.show');
+        Route::get('/cameras', CamerasIndex::class)
+            ->name('cameras.index');
+    });
 
     /*
     |--------------------------------------------------------------------------
-    | Dispositivos y cámaras
+    | Instalaciones y dispositivos
     |--------------------------------------------------------------------------
     */
 
-    Route::get('/devices', DevicesIndex::class)
-        ->name('devices.index');
+    Route::middleware(
+        'role:super_admin|installer'
+    )->group(function () {
 
-    Route::get('/cameras', CamerasIndex::class)
-        ->name('cameras.index');
+        Route::get('/sites', SitesIndex::class)
+            ->name('sites.index');
+
+        Route::get('/sites/{site}', SitesShow::class)
+            ->name('sites.show');
+
+        Route::get('/devices', DevicesIndex::class)
+            ->name('devices.index');
+    });
 
     /*
     |--------------------------------------------------------------------------
@@ -49,11 +172,15 @@ Route::middleware(['auth'])->group(function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::get('/users', UsersIndex::class)
-        ->name('users.index');
+    Route::middleware('role:super_admin')
+        ->group(function () {
 
-    Route::get('/settings', SettingsIndex::class)
-        ->name('settings.index');
+            Route::get('/users', UsersIndex::class)
+                ->name('users.index');
+
+            Route::get('/settings', SettingsIndex::class)
+                ->name('settings.index');
+        });
 
     /*
     |--------------------------------------------------------------------------
