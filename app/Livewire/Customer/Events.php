@@ -698,12 +698,53 @@ class Events extends Component
 
         $selectedEvent = $this->selectedEvent();
 
+        /*
+    |--------------------------------------------------------------------------
+    | Grabaciones disponibles del evento
+    |--------------------------------------------------------------------------
+    */
+
         $relatedRecordings = $selectedEvent
-            ? $selectedEvent->relatedRecordings()
+            ? $selectedEvent->availableRecordings()
             ->accessibleBy($this->actor())
             ->limit(10)
             ->get()
             : collect();
+
+        /*
+    |--------------------------------------------------------------------------
+    | Grabaciones pendientes o en procesamiento
+    |--------------------------------------------------------------------------
+    */
+
+        $recordingPending = $selectedEvent
+            ? $selectedEvent->recordingJobs()
+            ->whereIn('status', [
+                'pending',
+                'starting',
+                'running',
+                'retrying',
+            ])
+            ->exists()
+            : false;
+
+        /*
+    |--------------------------------------------------------------------------
+    | Grabaciones fallidas
+    |--------------------------------------------------------------------------
+    */
+
+        $recordingFailed = $selectedEvent
+            ? $selectedEvent->recordingJobs()
+            ->where('status', 'failed')
+            ->exists()
+            : false;
+
+        /*
+    |--------------------------------------------------------------------------
+    | Renderizar vista
+    |--------------------------------------------------------------------------
+    */
 
         return view('livewire.customer.events', [
 
@@ -722,6 +763,10 @@ class Events extends Component
             'selectedEvent' => $selectedEvent,
 
             'relatedRecordings' => $relatedRecordings,
+
+            'recordingPending' => $recordingPending,
+
+            'recordingFailed' => $recordingFailed,
 
             'timezone' => $this->timezone(),
 
