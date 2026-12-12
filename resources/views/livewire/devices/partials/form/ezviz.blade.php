@@ -386,6 +386,28 @@
 
                 </flux:button>
 
+                @if (!$newCloudAccount && $cloudAccountId)
+
+                    <flux:button
+                        type="button"
+                        size="sm"
+                        icon="key"
+                        class="w-full"
+                        wire:click="loginEzviz"
+                        wire:loading.attr="disabled">
+
+                        <span wire:loading.remove wire:target="loginEzviz">
+                            Reautenticar cuenta
+                        </span>
+
+                        <span wire:loading wire:target="loginEzviz">
+                            Autenticando...
+                        </span>
+
+                    </flux:button>
+
+                @endif
+
                 {{-- DISPOSITIVOS DISPONIBLES --}}
 
                 @if (count($cloudDevices) > 0)
