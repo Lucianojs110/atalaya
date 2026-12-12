@@ -597,8 +597,7 @@
     {{-- MODAL DE DETALLE --}}
     {{-- ========================================== --}}
 
-    <flux:modal wire:model.self="showEventModal" class="w-full max-w-lg">
-
+    <flux:modal wire:model.self="showEventModal" class="w-full max-w-2xl">
         @if ($selectedEvent)
 
             @php
@@ -651,36 +650,11 @@
                     </div>
 
                 </div>
-
                 {{-- ========================================== --}}
-                {{-- CAPTURA DEL EVENTO --}}
+                {{-- VIDEO DEL EVENTO --}}
                 {{-- ========================================== --}}
 
-                <div
-                    class="flex aspect-video flex-col items-center
-                            justify-center gap-3 rounded-xl
-                            bg-slate-100 text-slate-400
-                            dark:bg-zinc-800">
-
-                    <flux:icon.photo class="size-12" />
-
-                    <div class="px-4 text-center text-sm">
-
-                        @if ($selectedEvent->snapshot_path)
-                            Captura registrada
-
-                            <div class="mt-1 text-xs">
-
-                                Visualización pendiente de habilitar.
-
-                            </div>
-                        @else
-                            No hay una captura disponible
-                        @endif
-
-                    </div>
-
-                </div>
+                @include('livewire.customer.event-video')
 
                 {{-- ========================================== --}}
                 {{-- INFORMACIÓN DEL EVENTO --}}
@@ -825,92 +799,7 @@
                     </div>
                 @endif
 
-                {{-- ========================================== --}}
-                {{-- GRABACIONES RELACIONADAS --}}
-                {{-- ========================================== --}}
 
-                <section class="space-y-3">
-
-                    <div class="flex items-center justify-between">
-
-                        <h3 class="font-semibold">
-
-                            Grabaciones relacionadas
-
-                        </h3>
-
-                        <span class="text-xs text-slate-500">
-
-                            {{ $relatedRecordings->count() }} videos
-
-                        </span>
-
-                    </div>
-
-                    @forelse ($relatedRecordings as $recording)
-                        <div wire:key="event-recording-{{ $recording->id }}"
-                            class="flex items-center gap-3 rounded-xl
-                                   border border-slate-200 p-3
-                                   dark:border-zinc-700">
-
-                            <div
-                                class="flex size-12 shrink-0 items-center
-                                        justify-center rounded-lg
-                                        bg-teal-500/10 text-teal-600
-                                        dark:text-teal-400">
-
-                                <flux:icon.film class="size-6" />
-
-                            </div>
-
-                            <div class="min-w-0 flex-1">
-
-                                <div class="text-sm font-medium">
-
-                                    {{ $recording->type === 'event' ? 'Grabación del evento' : 'Grabación relacionada' }}
-
-                                </div>
-
-                                <div class="mt-1 text-xs text-slate-500">
-
-                                    {{ $recording->started_at?->copy()->setTimezone($timezone)->format('d/m H:i:s') }}
-
-                                    @if ($recording->duration_label)
-                                        · {{ $recording->duration_label }}
-                                    @endif
-
-                                </div>
-
-                            </div>
-
-                            <flux:icon.check-circle class="size-5 text-emerald-500" />
-
-                        </div>
-
-                    @empty
-
-                        <div
-                            class="rounded-xl bg-slate-50 p-5
-                                    text-center text-sm text-slate-500
-                                    dark:bg-zinc-800">
-
-                            <flux:icon.film class="mx-auto mb-2 size-7 text-zinc-400" />
-
-                            No hay grabaciones relacionadas disponibles.
-
-                        </div>
-                    @endforelse
-
-                    @if ($relatedRecordings->isNotEmpty())
-                        <p class="text-xs text-slate-500">
-
-                            La reproducción se habilitará desde
-                            el módulo de grabaciones.
-
-                        </p>
-                    @endif
-
-                </section>
 
                 {{-- ========================================== --}}
                 {{-- RECONOCIMIENTO --}}
