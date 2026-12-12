@@ -42,10 +42,10 @@ class EzvizImportService
     ): Device {
 
         /*
-        |--------------------------------------------------------------------------
-        | Validar cuenta EZVIZ
-        |--------------------------------------------------------------------------
-        */
+    |--------------------------------------------------------------------------
+    | Validar cuenta EZVIZ
+    |--------------------------------------------------------------------------
+    */
 
         if (
             ! $account->exists
@@ -60,10 +60,10 @@ class EzvizImportService
         }
 
         /*
-        |--------------------------------------------------------------------------
-        | Consultar información desde EZVIZ
-        |--------------------------------------------------------------------------
-        */
+    |--------------------------------------------------------------------------
+    | Consultar información desde EZVIZ
+    |--------------------------------------------------------------------------
+    */
 
         $devices = $this->listDevices($account);
 
@@ -78,10 +78,10 @@ class EzvizImportService
         }
 
         /*
-        |--------------------------------------------------------------------------
-        | Validar canales seleccionados
-        |--------------------------------------------------------------------------
-        */
+    |--------------------------------------------------------------------------
+    | Validar canales seleccionados
+    |--------------------------------------------------------------------------
+    */
 
         $selectedChannels = array_values(
             array_unique(
@@ -125,10 +125,10 @@ class EzvizImportService
         }
 
         /*
-        |--------------------------------------------------------------------------
-        | Validar tipo de dispositivo
-        |--------------------------------------------------------------------------
-        */
+    |--------------------------------------------------------------------------
+    | Validar tipo de dispositivo
+    |--------------------------------------------------------------------------
+    */
 
         $type = $data['type'] ?? Device::TYPE_IP_CAMERA;
 
@@ -154,10 +154,10 @@ class EzvizImportService
         }
 
         /*
-        |--------------------------------------------------------------------------
-        | Crear o restaurar dispositivo
-        |--------------------------------------------------------------------------
-        */
+    |--------------------------------------------------------------------------
+    | Crear o restaurar dispositivo
+    |--------------------------------------------------------------------------
+    */
 
         return DB::transaction(function () use (
             $site,
@@ -170,19 +170,23 @@ class EzvizImportService
             $remoteDevice
         ) {
 
-            $existing = Device::withTrashed()
+            /*
+        |--------------------------------------------------------------------------
+        | Evitar dispositivos duplicados
+        |--------------------------------------------------------------------------
+        |
+        | Buscar solamente dispositivos que no estén eliminados.
+        | No importa a qué instalación pertenecen.
+        |
+        */
+
+            $activeDevice = Device::query()
                 ->where('brand', Device::BRAND_EZVIZ)
                 ->where('serial_number', $serial)
                 ->lockForUpdate()
                 ->first();
 
-            /*
-            |--------------------------------------------------------------------------
-            | Evitar dispositivos duplicados
-            |--------------------------------------------------------------------------
-            */
-
-            if ($existing && ! $existing->trashed()) {
+            if ($activeDevice) {
                 throw ValidationException::withMessages([
                     'serialNumber' =>
                     'Este dispositivo EZVIZ ya está registrado en Atalaya.',
@@ -190,26 +194,32 @@ class EzvizImportService
             }
 
             /*
-            |--------------------------------------------------------------------------
-            | Proteger historial de otras instalaciones
-            |--------------------------------------------------------------------------
-            */
+        |--------------------------------------------------------------------------
+        | Buscar dispositivo eliminado en la misma instalación
+        |--------------------------------------------------------------------------
+        |
+        | Si existe un registro eliminado en esta instalación,
+        | se restaura conservando su historial.
+        |
+        | Si pertenece a otra instalación, se crea uno nuevo
+        | sin modificar los registros anteriores.
+        |
+        */
 
-            if (
-                $existing
-                && (int) $existing->site_id !== (int) $site->id
-            ) {
-                throw ValidationException::withMessages([
-                    'serialNumber' =>
-                    'Este dispositivo tiene un registro anterior en otra instalación.',
-                ]);
-            }
+            $existing = Device::onlyTrashed()
+                ->where('brand', Device::BRAND_EZVIZ)
+                ->where('serial_number', $serial)
+                ->where('site_id', $site->id)
+                ->orderByDesc('deleted_at')
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
 
             /*
-            |--------------------------------------------------------------------------
-            | Datos del dispositivo
-            |--------------------------------------------------------------------------
-            */
+        |--------------------------------------------------------------------------
+        | Datos del dispositivo
+        |--------------------------------------------------------------------------
+        */
 
             $attributes = [
                 'cloud_account_id' => $account->id,
@@ -263,10 +273,10 @@ class EzvizImportService
             ];
 
             /*
-            |--------------------------------------------------------------------------
-            | Restaurar o crear dispositivo
-            |--------------------------------------------------------------------------
-            */
+        |--------------------------------------------------------------------------
+        | Restaurar o crear dispositivo
+        |--------------------------------------------------------------------------
+        */
 
             if ($existing) {
 
@@ -283,10 +293,10 @@ class EzvizImportService
             }
 
             /*
-            |--------------------------------------------------------------------------
-            | Crear o restaurar cámaras seleccionadas
-            |--------------------------------------------------------------------------
-            */
+        |--------------------------------------------------------------------------
+        | Crear o restaurar cámaras seleccionadas
+        |--------------------------------------------------------------------------
+        */
 
             foreach ($channels as $remoteChannel) {
 
@@ -299,10 +309,10 @@ class EzvizImportService
                 );
 
                 /*
-                |--------------------------------------------------------------------------
-                | Stream principal
-                |--------------------------------------------------------------------------
-                */
+            |--------------------------------------------------------------------------
+            | Stream principal
+            |--------------------------------------------------------------------------
+            */
 
                 $this->createStream(
                     $camera,
@@ -310,10 +320,10 @@ class EzvizImportService
                 );
 
                 /*
-                |--------------------------------------------------------------------------
-                | Stream secundario
-                |--------------------------------------------------------------------------
-                */
+            |--------------------------------------------------------------------------
+            | Stream secundario
+            |--------------------------------------------------------------------------
+            */
 
                 $this->createStream(
                     $camera,
