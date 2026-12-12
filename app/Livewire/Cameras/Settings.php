@@ -1011,8 +1011,20 @@ class Settings extends Component
             }
         }
 
-        // Los eventos de grabación se administran
-        // desde la pestaña Eventos.
+        /*
+    |--------------------------------------------------------------------------
+    | Activar grabación según modalidad
+    |--------------------------------------------------------------------------
+    */
+
+        $data['is_active'] = ($data['mode'] ?? 'disabled')
+            !== 'disabled';
+
+        /*
+    |--------------------------------------------------------------------------
+    | Obtener eventos configurados para grabación
+    |--------------------------------------------------------------------------
+    */
 
         $settings = app(CameraProtectionService::class)
             ->getSettings($camera);
@@ -1025,13 +1037,21 @@ class Settings extends Component
             ->toArray()
             : [];
 
+        /*
+    |--------------------------------------------------------------------------
+    | Guardar política de grabación
+    |--------------------------------------------------------------------------
+    */
+
         try {
+
             app(RecordingPolicyService::class)->save(
                 $camera,
                 $data,
                 $this->actor()
             );
         } catch (ValidationException $exception) {
+
             $errors = [];
 
             foreach ($exception->errors() as $field => $messages) {

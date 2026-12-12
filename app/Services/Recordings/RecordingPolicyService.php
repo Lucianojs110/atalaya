@@ -128,6 +128,7 @@ class RecordingPolicyService
         array $data,
         User $actor
     ): RecordingPolicy {
+
         $this->authorizeManagement($camera, $actor);
 
         return DB::transaction(function () use (
@@ -135,6 +136,7 @@ class RecordingPolicyService
             $data,
             $actor
         ) {
+
             $current = Camera::query()
                 ->whereKey($camera->id)
                 ->lockForUpdate()
@@ -178,6 +180,7 @@ class RecordingPolicyService
 
                     'settings' => [],
                 ],
+
                 $policy?->only([
                     'camera_stream_id',
                     'storage_location_id',
@@ -194,8 +197,25 @@ class RecordingPolicyService
                     'is_active',
                     'settings',
                 ]) ?? [],
+
                 $data
             );
+
+            /*
+        |--------------------------------------------------------------------------
+        | Resolver motor y formato automáticamente
+        |--------------------------------------------------------------------------
+        */
+
+            $attributes = $this->resolveRecordingEngine(
+                $attributes
+            );
+
+            /*
+        |--------------------------------------------------------------------------
+        | Validar configuración
+        |--------------------------------------------------------------------------
+        */
 
             $validated = $this->validateData(
                 $current,
@@ -203,15 +223,70 @@ class RecordingPolicyService
                 $actor
             );
 
+            /*
+        |--------------------------------------------------------------------------
+        | Actualizar política existente
+        |--------------------------------------------------------------------------
+        */
+
             if ($policy) {
+
                 $policy->update($validated);
 
                 return $policy->refresh();
             }
 
+            /*
+        |--------------------------------------------------------------------------
+        | Crear política
+        |--------------------------------------------------------------------------
+        */
+
             return $current->recordingPolicy()
                 ->create($validated);
         });
+    }
+
+    /*
+|--------------------------------------------------------------------------
+| Resolver motor y formato de grabación
+|--------------------------------------------------------------------------
+*/
+
+    protected function resolveRecordingEngine(
+        array $attributes
+    ): array {
+
+        switch ($attributes['mode']) {
+
+            case RecordingPolicy::MODE_EVENT:
+
+                $attributes['engine'] =
+                    RecordingPolicy::ENGINE_FFMPEG;
+
+                $attributes['container'] =
+                    RecordingPolicy::CONTAINER_MP4;
+
+                break;
+
+            case RecordingPolicy::MODE_CONTINUOUS:
+
+                $attributes['engine'] =
+                    RecordingPolicy::ENGINE_MEDIAMTX;
+
+                $attributes['container'] =
+                    RecordingPolicy::CONTAINER_FMP4;
+
+                break;
+
+            case RecordingPolicy::MODE_DISABLED:
+
+                $attributes['is_active'] = false;
+
+                break;
+        }
+
+        return $attributes;
     }
 
     /*

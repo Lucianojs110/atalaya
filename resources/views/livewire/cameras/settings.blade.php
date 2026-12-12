@@ -744,14 +744,7 @@
                     @elseif ($activeTab === 'recording')
                         <form wire:submit="saveRecording" class="space-y-5">
 
-                            <div
-                                class="rounded-xl border border-zinc-200
-                                        p-4 dark:border-zinc-700">
-
-                                <flux:switch label="Política de grabación habilitada"
-                                    wire:model.live="recording.is_active" />
-
-                            </div>
+                            
 
                             <flux:select label="Modalidad de grabación" wire:model.live="recording.mode">
 
@@ -937,30 +930,15 @@
                                 <flux:input type="number" min="1" max="3650" label="Retención (días)"
                                     wire:model="recording.retention_days" />
 
-                                <flux:input type="number" min="1" max="3600"
+                                @if (($recording['mode'] ?? '') !== 'event')
+                                    <flux:input type="number" min="1" max="3600"
                                     label="Duración del segmento (segundos)"
                                     wire:model="recording.segment_duration_seconds" />
+                                @endif
 
-                                <flux:select label="Motor de grabación" wire:model.live="recording.engine">
+                                
 
-                                    @foreach ($recordingEngines as $engine => $label)
-                                        <flux:select.option value="{{ $engine }}">
-                                            {{ $label }}
-                                        </flux:select.option>
-                                    @endforeach
-
-                                </flux:select>
-
-                                <flux:select label="Formato de video" wire:model="recording.container">
-
-                                    @foreach ($recordingContainers as $container => $label)
-                                        <flux:select.option value="{{ $container }}"
-                                            :disabled="($recording['engine'] ?? '') === 'mediamtx' && $container === 'mp4'">
-                                            {{ $label }}
-                                        </flux:select.option>
-                                    @endforeach
-
-                                </flux:select>
+                                
 
                             </div>
 
