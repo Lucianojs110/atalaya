@@ -6,12 +6,6 @@ return [
     |--------------------------------------------------------------------------
     | Third Party Services
     |--------------------------------------------------------------------------
-    |
-    | This file is for storing the credentials for third party services such
-    | as Mailgun, Postmark, AWS and more. This file provides the de facto
-    | location for this type of information, allowing packages to have
-    | a conventional file to locate the various service credentials.
-    |
     */
 
     'postmark' => [
@@ -91,6 +85,15 @@ return [
         'timeout' => (int) env(
             'EZVIZ_API_TIMEOUT',
             60
+        ),
+
+        'events_token' => env(
+            'EZVIZ_EVENTS_TOKEN'
+        ),
+
+        'event_timezone' => env(
+            'EZVIZ_EVENT_TIMEZONE',
+            'America/Argentina/Buenos_Aires'
         ),
     ],
 
