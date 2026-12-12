@@ -494,9 +494,16 @@ class ProcessDeviceEventJob implements ShouldQueue
         |--------------------------------------------------------------------------
         */
 
-        Bus::dispatch(
-            new RecordEventJob($job->id)
-        );
+        $recordingJob = new RecordEventJob($job->id);
+
+        if (
+            $job->scheduled_at
+            && $job->scheduled_at->isFuture()
+        ) {
+            $recordingJob->delay($job->scheduled_at);
+        }
+
+        Bus::dispatch($recordingJob);
 
         Log::info(
             'Grabación solicitada por evento',

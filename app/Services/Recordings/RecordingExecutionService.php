@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 use Throwable;
+use Carbon\CarbonInterface;
 
 class RecordingExecutionService
 {
@@ -379,6 +380,300 @@ class RecordingExecutionService
                 'interrupted' => $interrupted,
 
                 'error' => $exception->getMessage(),
+            ];
+        }
+    }
+
+
+    /*
+|--------------------------------------------------------------------------
+| Recuperar grabación histórica EZVIZ
+|--------------------------------------------------------------------------
+*/
+
+    public function recordHistorical(
+        CameraStream $stream,
+        string $path,
+        int $accountId,
+        string $serial,
+        int $channel,
+        CarbonInterface $startedAt,
+        CarbonInterface $endedAt
+    ): array {
+
+        try {
+
+            $stream->refresh();
+
+            $camera = $stream->camera()->firstOrFail();
+
+            /*
+        |--------------------------------------------------------------------------
+        | Validar cámara
+        |--------------------------------------------------------------------------
+        */
+
+            if (! $this->isCameraOperational($camera->id)) {
+
+                throw new RuntimeException(
+                    'La cámara está desactivada o no disponible.'
+                );
+            }
+
+            if (
+                ! $stream->is_active
+                || (int) $stream->camera_id !== (int) $camera->id
+            ) {
+
+                throw new RuntimeException(
+                    'La configuración de grabación no está disponible.'
+                );
+            }
+
+            if ($camera->device?->brand !== 'ezviz') {
+
+                throw new RuntimeException(
+                    'La cámara no es compatible con playback EZVIZ.'
+                );
+            }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Preparar almacenamiento
+        |--------------------------------------------------------------------------
+        */
+
+            $absolutePath = $this->storageService
+                ->prepareLocalPath($path);
+
+            $this->validateAvailableSpace(
+                dirname($absolutePath)
+            );
+
+            /*
+        |--------------------------------------------------------------------------
+        | Descargar grabación histórica
+        |--------------------------------------------------------------------------
+        */
+
+            $result = app(EzvizPlaybackService::class)->download(
+                accountId: $accountId,
+                serial: $serial,
+                channel: $channel,
+                startedAt: $startedAt,
+                endedAt: $endedAt,
+                path: $path
+            );
+
+            if (! ($result['success'] ?? false)) {
+
+                throw new RuntimeException(
+                    $result['error']
+                        ?? 'No se pudo recuperar la grabación histórica.'
+                );
+            }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Verificar privacidad nuevamente
+        |--------------------------------------------------------------------------
+        */
+
+            if (! $this->isCameraOperational($camera->id)) {
+
+                @unlink($absolutePath);
+
+                throw new RuntimeException(
+                    'La cámara fue desactivada durante la descarga.'
+                );
+            }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Analizar video descargado
+        |--------------------------------------------------------------------------
+        */
+
+            $metadata = $this->probe($absolutePath);
+
+            $originalCodec = $metadata['video_codec'];
+
+            $converted = false;
+
+            /*
+        |--------------------------------------------------------------------------
+        | Compatibilidad con navegadores
+        |--------------------------------------------------------------------------
+        */
+
+            if (
+                in_array(
+                    $originalCodec,
+                    ['hevc', 'h265'],
+                    true
+                )
+            ) {
+
+                $converted = $this->convertToH264(
+                    $absolutePath
+                );
+
+                if ($converted) {
+
+                    $metadata = $this->probe(
+                        $absolutePath
+                    );
+                }
+            }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Generar miniatura
+        |--------------------------------------------------------------------------
+        */
+
+            $thumbnailPath = $this->generateThumbnail(
+                $path,
+                $metadata['duration_ms']
+            );
+
+            /*
+        |--------------------------------------------------------------------------
+        | Verificación final de privacidad
+        |--------------------------------------------------------------------------
+        */
+
+            if (! $this->isCameraOperational($camera->id)) {
+
+                @unlink($absolutePath);
+
+                if ($thumbnailPath) {
+
+                    @unlink(
+                        $this->storageService
+                            ->absoluteLocalPath($thumbnailPath)
+                    );
+                }
+
+                throw new RuntimeException(
+                    'La cámara fue desactivada durante el procesamiento.'
+                );
+            }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Resultado final
+        |--------------------------------------------------------------------------
+        */
+
+            Log::info('Grabación histórica EZVIZ finalizada', [
+
+                'camera_id' => $camera->id,
+
+                'source' => 'sd_playback',
+
+                'path' => $path,
+
+                'started_at' => $startedAt->toIso8601String(),
+
+                'ended_at' => $endedAt->toIso8601String(),
+
+                'size_bytes' => $metadata['size_bytes'],
+
+                'duration_ms' => $metadata['duration_ms'],
+
+                'original_codec' => $originalCodec,
+
+                'video_codec' => $metadata['video_codec'],
+
+                'converted' => $converted,
+
+                'elapsed_seconds' =>
+                $result['elapsed_seconds'] ?? null,
+
+            ]);
+
+            return [
+
+                'success' => true,
+
+                'source' => 'sd_playback',
+
+                'disk' => $this->storageService
+                    ->localDisk(),
+
+                'path' => $path,
+
+                'thumbnail_path' => $thumbnailPath,
+
+                'started_at' => $startedAt->copy(),
+
+                'ended_at' => $endedAt->copy(),
+
+                'interrupted' => false,
+
+                'converted' => $converted,
+
+                'original_codec' => $originalCodec,
+
+                'duration_ms' =>
+                $metadata['duration_ms'],
+
+                'size_bytes' =>
+                $metadata['size_bytes'],
+
+                'video_codec' =>
+                $metadata['video_codec'],
+
+                'audio_codec' =>
+                $metadata['audio_codec'],
+
+                'width' =>
+                $metadata['width'],
+
+                'height' =>
+                $metadata['height'],
+
+                'fps' =>
+                $metadata['fps'],
+
+                'has_audio' =>
+                $metadata['has_audio'],
+
+                'playback_id' =>
+                $result['playback_id'] ?? null,
+
+                'elapsed_seconds' =>
+                $result['elapsed_seconds'] ?? null,
+
+                'error' => null,
+
+            ];
+        } catch (Throwable $exception) {
+
+            report($exception);
+
+            return [
+
+                'success' => false,
+
+                'source' => 'sd_playback',
+
+                'disk' => $this->storageService
+                    ->localDisk(),
+
+                'path' => $path,
+
+                'thumbnail_path' => null,
+
+                'started_at' => $startedAt->copy(),
+
+                'ended_at' => $endedAt->copy(),
+
+                'interrupted' => false,
+
+                'error' => $exception->getMessage(),
+
             ];
         }
     }

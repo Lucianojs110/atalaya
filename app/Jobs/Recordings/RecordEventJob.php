@@ -9,6 +9,7 @@ use App\Services\Recordings\RecordingExecutionService;
 use App\Services\Recordings\RecordingStorageService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -20,7 +21,7 @@ class RecordEventJob implements ShouldQueue
 
     public int $tries = 3;
 
-    public int $timeout = 420;
+    public int $timeout = 1200;
 
     public bool $failOnTimeout = true;
 
@@ -75,6 +76,27 @@ class RecordEventJob implements ShouldQueue
             return;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Respetar horario programado
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $job->scheduled_at
+            && $job->scheduled_at->isFuture()
+        ) {
+            $this->release(
+                max(
+                    1,
+                    $job->scheduled_at->getTimestamp()
+                        - now()->getTimestamp()
+                )
+            );
+
+            return;
+        }
+
         if (! $job->markStarting()) {
             return;
         }
@@ -121,6 +143,18 @@ class RecordEventJob implements ShouldQueue
 
             $metadata = $job->metadata ?? [];
 
+            $recordingSource = $metadata['recording_source']
+                ?? 'live_stream';
+
+            $historicalPlayback =
+                $recordingSource === 'sd_playback';
+
+            $playback = $metadata['playback'] ?? [];
+
+            $playbackStartedAt = null;
+
+            $playbackEndedAt = null;
+
             $duration = max(
                 1,
                 (int) (
@@ -146,6 +180,69 @@ class RecordEventJob implements ShouldQueue
                     )
                 )
             );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Validar grabación histórica
+            |--------------------------------------------------------------------------
+            */
+
+            if ($historicalPlayback) {
+
+                if ($camera->device?->brand !== 'ezviz') {
+
+                    throw new RuntimeException(
+                        'La cámara no es compatible con playback EZVIZ.'
+                    );
+                }
+
+                if (
+                    empty($playback['account_id'])
+                    || empty($playback['serial'])
+                    || empty($playback['started_at'])
+                    || empty($playback['ended_at'])
+                ) {
+
+                    throw new RuntimeException(
+                        'La configuración de playback está incompleta.'
+                    );
+                }
+
+                $playbackStartedAt = Carbon::parse(
+                    $playback['started_at']
+                )->utc();
+
+                $playbackEndedAt = Carbon::parse(
+                    $playback['ended_at']
+                )->utc();
+
+                $playbackDuration =
+                    $playbackEndedAt->getTimestamp()
+                    - $playbackStartedAt->getTimestamp();
+
+                if (
+                    $playbackDuration <= 0
+                    || $playbackDuration > 300
+                ) {
+
+                    throw new RuntimeException(
+                        'El intervalo histórico debe ser de hasta 300 segundos.'
+                    );
+                }
+
+                if ($playbackEndedAt->isFuture()) {
+
+                    throw new RuntimeException(
+                        'El intervalo histórico todavía no finalizó.'
+                    );
+                }
+
+                $duration = $playbackDuration;
+
+                // El playback EZVIZ todavía no incluye audio.
+
+                $recordAudio = false;
+            }
 
             /*
             |--------------------------------------------------------------------------
@@ -181,7 +278,9 @@ class RecordEventJob implements ShouldQueue
 
                 'engine' => RecordingJob::ENGINE_FFMPEG,
 
-                'started_at' => now(),
+                'started_at' => $historicalPlayback
+                    ? $playbackStartedAt
+                    : now(),
 
                 'file_path' => $path,
 
@@ -214,6 +313,18 @@ class RecordEventJob implements ShouldQueue
                     'simulation' =>
                     $metadata['simulation'] ?? false,
 
+                    'recording_source' =>
+                    $recordingSource,
+
+                    'pre_event_seconds' =>
+                    $historicalPlayback
+                        ? ($metadata['pre_event_seconds'] ?? 0)
+                        : 0,
+
+                    'post_event_seconds' =>
+                    $metadata['post_event_seconds']
+                        ?? $duration,
+
                 ],
             ]);
 
@@ -230,16 +341,84 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Ejecutar FFmpeg
+            | Recuperar grabación histórica EZVIZ
             |--------------------------------------------------------------------------
             */
 
-            $result = $executionService->record(
-                $stream,
-                $path,
-                $duration,
-                $recordAudio
-            );
+            if ($historicalPlayback) {
+
+                Log::info(
+                    'Recuperando grabación histórica EZVIZ',
+                    [
+
+                        'recording_job_id' => $job->id,
+
+                        'camera_id' => $camera->id,
+
+                        'event_id' => $job->device_event_id,
+
+                        'account_id' =>
+                        $playback['account_id'],
+
+                        'serial' =>
+                        $playback['serial'],
+
+                        'started_at' =>
+                        $playbackStartedAt->toIso8601String(),
+
+                        'ended_at' =>
+                        $playbackEndedAt->toIso8601String(),
+
+                        'duration_seconds' => $duration,
+
+                    ]
+                );
+
+                $result = $executionService->recordHistorical(
+
+                    stream: $stream,
+
+                    path: $path,
+
+                    accountId: (int) $playback['account_id'],
+
+                    serial: (string) $playback['serial'],
+
+                    channel: (int) (
+                        $playback['channel'] ?? 1
+                    ),
+
+                    startedAt: $playbackStartedAt,
+
+                    endedAt: $playbackEndedAt,
+
+                );
+            } else {
+
+                /*
+                |--------------------------------------------------------------------------
+                | Grabación tradicional mediante FFmpeg
+                |--------------------------------------------------------------------------
+                */
+
+                $result = $executionService->record(
+
+                    $stream,
+
+                    $path,
+
+                    $duration,
+
+                    $recordAudio
+
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Verificar resultado
+            |--------------------------------------------------------------------------
+            */
 
             if (! ($result['success'] ?? false)) {
 
@@ -247,6 +426,46 @@ class RecordEventJob implements ShouldQueue
                     $result['error']
                         ?? 'No se pudo completar la grabación.'
                 );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Verificar cancelación de descarga histórica
+            |--------------------------------------------------------------------------
+            */
+
+            if ($historicalPlayback) {
+
+                $job->refresh();
+
+                $camera->refresh();
+
+                if (
+                    ! $activationService->isOperational($camera)
+                    || $job->isStopRequested()
+                ) {
+
+                    @unlink(
+                        $storageService->absoluteLocalPath($path)
+                    );
+
+                    if (! empty($result['thumbnail_path'])) {
+
+                        @unlink(
+                            $storageService->absoluteLocalPath(
+                                $result['thumbnail_path']
+                            )
+                        );
+                    }
+
+                    $recording->markFailed(
+                        'Grabación histórica cancelada.'
+                    );
+
+                    $job->markCancelled();
+
+                    return;
+                }
             }
 
             /*
@@ -259,12 +478,14 @@ class RecordEventJob implements ShouldQueue
                 $job,
                 $recording,
                 $result,
-                $retentionDays
+                $retentionDays,
+                $recordingSource
             ) {
 
                 $recording->update([
 
-                    'thumbnail_path' => $result['thumbnail_path'] ?? null,
+                    'thumbnail_path' =>
+                    $result['thumbnail_path'] ?? null,
 
                     'started_at' =>
                     $result['started_at'],
@@ -310,14 +531,33 @@ class RecordEventJob implements ShouldQueue
 
                             'remote_available' => false,
 
+                            'recording_source' =>
+                            $recordingSource,
+
+                            'original_codec' =>
+                            $result['original_codec'] ?? null,
+
+                            'converted' =>
+                            $result['converted'] ?? false,
+
+                            'playback_id' =>
+                            $result['playback_id'] ?? null,
+
+                            'playback_elapsed_seconds' =>
+                            $result['elapsed_seconds'] ?? null,
+
                         ]
                     ),
                 ]);
 
                 $recording->markCompleted(
+
                     $result['ended_at'],
+
                     $result['size_bytes'],
+
                     $result['duration_ms']
+
                 );
 
                 $job->registerSegment(
@@ -349,8 +589,6 @@ class RecordEventJob implements ShouldQueue
             }
 
             $job->refresh();
-
-            // No modificar trabajos ya finalizados.
 
             if ($job->isFinished()) {
                 return;
@@ -401,18 +639,12 @@ class RecordEventJob implements ShouldQueue
         |--------------------------------------------------------------------------
         | Grabación completada
         |--------------------------------------------------------------------------
-        |
-        | A partir de este punto la grabación está
-        | finalizada y registrada en la base de datos.
-        |
-        | Ningún error de almacenamiento remoto debe
-        | provocar una nueva grabación.
-        |
         */
 
         Log::info(
             'Grabación por evento completada',
             [
+
                 'recording_job_id' => $job->id,
 
                 'recording_id' => $recording->id,
@@ -421,11 +653,14 @@ class RecordEventJob implements ShouldQueue
 
                 'camera_id' => $camera->id,
 
+                'recording_source' => $recordingSource,
+
                 'duration_ms' => $result['duration_ms'],
 
                 'size_bytes' => $result['size_bytes'],
 
                 'path' => $path,
+
             ]
         );
 
@@ -444,12 +679,14 @@ class RecordEventJob implements ShouldQueue
             Log::info(
                 'Subida de grabación solicitada',
                 [
+
                     'recording_id' => $recording->id,
 
                     'camera_id' => $camera->id,
 
                     'destination_disk' =>
                     $storageService->remoteDisk(),
+
                 ]
             );
         } catch (Throwable $exception) {
@@ -466,18 +703,20 @@ class RecordEventJob implements ShouldQueue
             |
             | No eliminamos el archivo.
             | No modificamos el estado COMPLETED.
-            | No volvemos a ejecutar FFmpeg.
+            | No volvemos a ejecutar la grabación.
             |
             */
 
             Log::warning(
                 'No se pudo solicitar la subida a R2',
                 [
+
                     'recording_id' => $recording->id,
 
                     'camera_id' => $camera->id,
 
                     'exception' => get_class($exception),
+
                 ]
             );
         }
@@ -522,24 +761,31 @@ class RecordEventJob implements ShouldQueue
 
             $lockedJob->recordings()
                 ->whereIn('status', [
+
                     Recording::STATUS_RECORDING,
+
                     Recording::STATUS_PROCESSING,
+
                 ])
                 ->update([
+
                     'status' => Recording::STATUS_FAILED,
 
                     'error_message' => $error,
+
                 ]);
         });
 
         Log::error(
             'Error definitivo de grabación por evento',
             [
+
                 'recording_job_id' => $job->id,
 
                 'camera_id' => $job->camera_id,
 
                 'error' => $error,
+
             ]
         );
     }

@@ -193,6 +193,64 @@ class EventRecordingService
             );
 
             /*
+|--------------------------------------------------------------------------
+| Estrategia de grabación histórica EZVIZ
+|--------------------------------------------------------------------------
+*/
+
+            $payload = $event->payload ?? [];
+
+            $historicalPlayback =
+                ! $simulation
+                && $event->source === 'ezviz'
+                && $camera->device?->brand === 'ezviz'
+                && $event->started_at !== null
+                && ! empty($payload['account_id'])
+                && ! empty($payload['serial']);
+
+            $preEventSeconds = max(
+                0,
+                (int) ($policy?->pre_event_seconds ?? 0)
+            );
+
+            $postEventSeconds = $duration;
+
+            $playbackStartedAt = null;
+
+            $playbackEndedAt = null;
+
+            $scheduledAt = now();
+
+            if ($historicalPlayback) {
+
+                $playbackStartedAt = $event->started_at
+                    ->copy()
+                    ->subSeconds($preEventSeconds);
+
+                $playbackEndedAt = $event->started_at
+                    ->copy()
+                    ->addSeconds($postEventSeconds);
+
+                // Esperar que la cámara termine de almacenar
+                // el fragmento solicitado en la microSD.
+
+                $availableAt = $playbackEndedAt
+                    ->copy()
+                    ->addSeconds(10);
+
+                if ($availableAt->isFuture()) {
+
+                    $scheduledAt = $availableAt;
+                }
+
+                $duration = $preEventSeconds + $postEventSeconds;
+
+                // La primera versión de playback no incluye audio.
+
+                $recordAudio = false;
+            }
+
+            /*
             |--------------------------------------------------------------------------
             | Reservar acción de grabación
             |--------------------------------------------------------------------------
@@ -232,7 +290,7 @@ class EventRecordingService
 
                 'status' => RecordingJob::STATUS_PENDING,
 
-                'scheduled_at' => now(),
+                'scheduled_at' => $scheduledAt,
 
                 'attempts' => 0,
 
@@ -260,6 +318,36 @@ class EventRecordingService
                         'recordings.storage.destination_disk',
                         'r2'
                     ),
+
+                    'recording_source' => $historicalPlayback
+                        ? 'sd_playback'
+                        : 'live_stream',
+
+                    'pre_event_seconds' => $preEventSeconds,
+
+                    'post_event_seconds' => $postEventSeconds,
+
+                    'playback' => $historicalPlayback
+                        ? [
+
+                            'account_id' => (int) $payload['account_id'],
+
+                            'serial' => (string) $payload['serial'],
+
+                            'channel' => (int) ($payload['channel'] ?? 1),
+
+                            'started_at' => $playbackStartedAt
+                                ->copy()
+                                ->utc()
+                                ->toIso8601String(),
+
+                            'ended_at' => $playbackEndedAt
+                                ->copy()
+                                ->utc()
+                                ->toIso8601String(),
+
+                        ]
+                        : null,
 
                 ],
 
