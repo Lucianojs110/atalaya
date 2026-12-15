@@ -97,4 +97,27 @@ return [
         ),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Atalaya Recorder
+    |--------------------------------------------------------------------------
+    */
+
+    'recorder' => [
+
+        'url' => env(
+            'RECORDER_API_URL',
+            'http://127.0.0.1:8099'
+        ),
+
+        'token' => env(
+            'RECORDER_API_TOKEN'
+        ),
+
+        'callback_token' => env(
+            'RECORDER_CALLBACK_TOKEN'
+        ),
+
+    ],
+
 ];

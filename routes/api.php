@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Internal\EzvizEventController;
+use App\Http\Controllers\Internal\RecorderCallbackController;
 use App\Http\Controllers\Webhooks\DeviceWebhookController;
 
 /*
@@ -14,6 +15,17 @@ Route::post(
     '/internal/events/ezviz',
     EzvizEventController::class
 )->name('internal.events.ezviz');
+
+/*
+|--------------------------------------------------------------------------
+| Atalaya Recorder - Resultados de captura
+|--------------------------------------------------------------------------
+*/
+
+Route::post(
+    '/internal/recorder/callback',
+    RecorderCallbackController::class
+)->name('internal.recorder.callback');
 
 /*
 |--------------------------------------------------------------------------
