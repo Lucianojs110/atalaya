@@ -12,6 +12,24 @@ return [
             'serve' => true,
             'throw' => false,
             'report' => false,
+
+            'visibility' => 'private',
+
+            'directory_visibility' => 'private',
+
+            'permissions' => [
+
+                'file' => [
+                    'public' => 0644,
+                    'private' => 0660,
+                ],
+
+                'dir' => [
+                    'public' => 0755,
+                    'private' => 02770,
+                ],
+
+            ],
         ],
 
         'public' => [
