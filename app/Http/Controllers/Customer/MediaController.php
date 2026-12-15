@@ -550,17 +550,50 @@ class MediaController extends Controller
         );
 
         abort_unless(
-            $recording->storageLocation
-                && filled($recording->thumbnail_path),
+            filled($recording->thumbnail_path),
+            404
+        );
+
+        $path = $this->normalizePath(
+            $recording->thumbnail_path
+        );
+
+        $mimeType = $this->imageMimeType($path);
+
+        /*
+    |--------------------------------------------------------------------------
+    | Buscar miniatura en almacenamiento local
+    |--------------------------------------------------------------------------
+    */
+
+        $localDisk = Storage::disk('local');
+
+        if ($localDisk->exists($path)) {
+
+            return response()->file(
+                $this->resolveLocalFile(
+                    $localDisk,
+                    $path
+                ),
+                $this->privateHeaders($mimeType)
+            );
+        }
+
+        /*
+    |--------------------------------------------------------------------------
+    | Buscar miniatura en almacenamiento remoto
+    |--------------------------------------------------------------------------
+    */
+
+        abort_unless(
+            $recording->storageLocation,
             404
         );
 
         return $this->deliverFile(
             $recording->storageLocation,
-            $recording->thumbnail_path,
-            $this->imageMimeType(
-                $recording->thumbnail_path
-            )
+            $path,
+            $mimeType
         );
     }
 
