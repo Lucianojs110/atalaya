@@ -28,6 +28,10 @@ class RecordEventJob implements ShouldQueue
     public function __construct(
         public int $recordingJobId
     ) {
+        $this->onConnection(
+            config('recordings.queues.connection', 'database')
+        );
+
         $this->onQueue(
             config('recordings.queues.recordings', 'recordings')
         );

@@ -115,6 +115,11 @@ return [
 
     'queues' => [
 
+        'connection' => env(
+            'RECORDINGS_QUEUE_CONNECTION',
+            'database'
+        ),
+
         'events' => 'events',
 
         'recordings' => 'recordings',

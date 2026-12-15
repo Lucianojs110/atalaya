@@ -30,6 +30,10 @@ class ProcessDeviceEventJob implements ShouldQueue
     public function __construct(
         public int $eventId
     ) {
+        $this->onConnection(
+            config('recordings.queues.connection', 'database')
+        );
+
         $this->onQueue(
             config('recordings.queues.events', 'events')
         );
