@@ -1184,7 +1184,7 @@ class RecordingExecutionService
                 return;
             }
 
-            usleep(500000);
+            usleep(200000);
         }
 
         throw new RuntimeException(
@@ -1247,6 +1247,13 @@ class RecordingExecutionService
 
             '-timeout',
             '15000000',
+
+            // Reducir el análisis inicial.
+            '-probesize',
+            '32768',
+
+            '-analyzeduration',
+            '100000',
 
             '-i',
             $rtspUrl,
