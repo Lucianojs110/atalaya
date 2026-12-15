@@ -364,7 +364,7 @@ class ProcessCapturedRecordingJob implements ShouldQueue
 
                             'remote_available' => false,
 
-                            'upload_status' => 'waiting',
+                            'upload_status' => 'pending',
 
                             'post_processing_status' =>
                             'completed',
@@ -396,6 +396,32 @@ class ProcessCapturedRecordingJob implements ShouldQueue
 
             if (! $completed) {
                 return;
+            }
+
+            try {
+
+                UploadRecordingJob::dispatch(
+                    $this->recordingId
+                )->afterCommit();
+
+                Log::info(
+                    'Subida a R2 solicitada',
+                    [
+                        'recording_id' => $this->recordingId,
+                    ]
+                );
+
+            } catch (Throwable $exception) {
+
+                report($exception);
+
+                Log::warning(
+                    'No se pudo despachar la subida a R2',
+                    [
+                        'recording_id' => $this->recordingId,
+                        'error' => $exception->getMessage(),
+                    ]
+                );
             }
 
             Log::info(
