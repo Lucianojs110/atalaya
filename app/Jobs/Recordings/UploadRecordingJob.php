@@ -26,6 +26,10 @@ class UploadRecordingJob implements ShouldQueue
     public function __construct(
         public int $recordingId
     ) {
+        $this->onConnection(
+            config('recordings.queues.connection', 'database')
+        );
+
         $this->onQueue(
             config('recordings.queues.uploads', 'uploads')
         );
