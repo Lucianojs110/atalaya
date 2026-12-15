@@ -1425,7 +1425,14 @@ class Storage extends Component
     {
         $locations = StorageLocation::query()
 
-            ->withCount('recordings')
+            ->withCount([
+                'recordings' => function ($query) {
+                    $query->where(
+                        'status',
+                        Recording::STATUS_COMPLETED
+                    );
+                },
+            ])
 
             ->withSum([
 
