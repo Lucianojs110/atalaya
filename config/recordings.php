@@ -45,8 +45,6 @@ return [
             true
         ),
 
-        // Reserva mínima de espacio: 1 GB.
-
         'minimum_free_bytes' => (int) env(
             'RECORDINGS_MINIMUM_FREE_BYTES',
             1073741824
@@ -82,6 +80,37 @@ return [
         ),
 
         'container' => 'mp4',
+
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Motor de captura concurrente
+    |--------------------------------------------------------------------------
+    */
+
+    'capture' => [
+
+        'enabled' => (bool) env(
+            'RECORDINGS_CAPTURE_ENABLED',
+            false
+        ),
+
+        'camera_ids' => array_values(
+            array_filter(
+                array_map(
+                    'intval',
+                    explode(
+                        ',',
+                        (string) env(
+                            'RECORDINGS_CAPTURE_CAMERA_IDS',
+                            ''
+                        )
+                    )
+                ),
+                fn(int $id) => $id > 0
+            )
+        ),
 
     ],
 
@@ -123,6 +152,10 @@ return [
         'events' => 'events',
 
         'recordings' => 'recordings',
+
+        'playback' => 'recording-playback',
+
+        'processing' => 'recording-processing',
 
         'uploads' => 'uploads',
 

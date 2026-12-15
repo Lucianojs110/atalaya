@@ -79,7 +79,8 @@ class RecorderService
         string $streamPath,
         string $outputPath,
         int $duration = 15,
-        bool $recordAudio = false
+        bool $recordAudio = false,
+        bool $waitForPublisher = false
     ): array {
 
         $response = $this->client()
@@ -94,6 +95,8 @@ class RecorderService
                 'duration' => $duration,
 
                 'record_audio' => $recordAudio,
+
+                'wait_for_publisher' => $waitForPublisher,
 
             ]);
 
