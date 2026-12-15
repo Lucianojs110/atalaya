@@ -99,7 +99,6 @@ class MediaController extends Controller
     | Resolver almacenamiento
     |--------------------------------------------------------------------------
     */
-
     protected function resolveDisk(
         StorageLocation $location
     ): FilesystemAdapter {
@@ -128,9 +127,32 @@ class MediaController extends Controller
 
         if ($location->driver === StorageLocation::DRIVER_S3) {
 
+            /*
+        |--------------------------------------------------------------------------
+        | Utilizar disco configurado en Laravel
+        |--------------------------------------------------------------------------
+        */
+
+            $disk = $location->disk;
+
+            if (
+                filled($disk)
+                && config("filesystems.disks.{$disk}.driver") === 's3'
+            ) {
+
+                return Storage::disk($disk);
+            }
+
+            /*
+        |--------------------------------------------------------------------------
+        | Almacenamiento S3 personalizado
+        |--------------------------------------------------------------------------
+        */
+
             $settings = $location->settings ?? [];
 
             return Storage::build([
+
                 'driver' => 's3',
 
                 'key' => $location->access_key,
@@ -153,6 +175,7 @@ class MediaController extends Controller
                 ),
 
                 'throw' => true,
+
             ]);
         }
 
