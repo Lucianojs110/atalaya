@@ -6,6 +6,7 @@ use App\Models\CameraStream;
 use App\Models\Recording;
 use App\Services\Cameras\CameraActivationService;
 use App\Services\Cameras\CameraStreamService;
+use App\Services\P2p\HikConnectService;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
@@ -15,7 +16,8 @@ class RecordingCaptureService
         protected RecorderService $recorderService,
         protected CameraStreamService $streamService,
         protected CameraActivationService $activationService,
-        protected RecordingStorageService $storageService
+        protected RecordingStorageService $storageService,
+        protected HikConnectService $hikConnectService
     ) {}
 
     /*
@@ -98,6 +100,129 @@ class RecordingCaptureService
 
         /*
         |--------------------------------------------------------------------------
+        | Captura directa HikConnect
+        |--------------------------------------------------------------------------
+        |
+        | Debe ejecutarse antes de activar MediaMTX.
+        | De esta manera conservamos el primer IDR.
+        |
+        | Si la transmisión ya existe, utilizamos Recorder
+        | sin interrumpir la conexión activa.
+        |
+        */
+
+        if (
+            $device->usesHikConnect()
+            && ! $recordAudio
+            && config('recordings.capture.hikconnect_direct', false)
+        ) {
+
+            $camera->refresh();
+
+            $stream->refresh();
+
+            if (
+                ! $this->activationService->isOperational($camera)
+                || ! $stream->is_active
+            ) {
+
+                throw new RuntimeException(
+                    'La cámara fue desactivada antes de iniciar la captura.'
+                );
+            }
+
+            $requestStartedAt = microtime(true);
+
+            try {
+
+                $result = $this->hikConnectService->startRecording(
+
+                    stream: $stream,
+
+                    recording: $recording,
+
+                    duration: $duration,
+
+                );
+
+                $requestMs = round(
+                    (microtime(true) - $requestStartedAt) * 1000
+                );
+
+                $totalMs = round(
+                    (microtime(true) - $startedAt) * 1000
+                );
+
+                Log::info(
+                    'Captura directa HikConnect solicitada',
+                    [
+
+                        'recording_id' => $recording->id,
+
+                        'recording_uuid' => $recording->uuid,
+
+                        'camera_id' => $camera->id,
+
+                        'stream_id' => $stream->id,
+
+                        'capture_backend' => 'hikconnect-direct',
+
+                        'request_ms' => $requestMs,
+
+                        'total_ms' => $totalMs,
+
+                    ]
+                );
+
+                return [
+
+                    'success' => true,
+
+                    'recording' => $result,
+
+                    'capture_backend' => 'hikconnect-direct',
+
+                    'activation_ms' => 0,
+
+                    'recorder_request_ms' => $requestMs,
+
+                    'total_ms' => $totalMs,
+
+                ];
+            } catch (RuntimeException $exception) {
+
+                /*
+                |--------------------------------------------------------------------------
+                | Solo utilizar alternativa ante conflicto confirmado
+                |--------------------------------------------------------------------------
+                |
+                | No ejecutar otra captura ante errores HTTP ambiguos,
+                | porque HikConnect podría haber aceptado la solicitud.
+                |
+                */
+
+                if ($exception->getCode() !== 409) {
+
+                    throw $exception;
+                }
+
+                Log::info(
+                    'HikConnect activo: utilizando Recorder',
+                    [
+
+                        'recording_id' => $recording->id,
+
+                        'camera_id' => $camera->id,
+
+                        'stream_id' => $stream->id,
+
+                    ]
+                );
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
         | Identificar tipo de transmisión
         |--------------------------------------------------------------------------
         */
@@ -111,10 +236,6 @@ class RecordingCaptureService
         |--------------------------------------------------------------------------
         | Activar transmisión
         |--------------------------------------------------------------------------
-        |
-        | No esperamos aquí a que lleguen los fotogramas.
-        | Python administrará esa espera de forma concurrente.
-        |
         */
 
         $activationStartedAt = microtime(true);
@@ -214,6 +335,8 @@ class RecordingCaptureService
 
             'mediamtx_path' => $stream->mediamtx_path,
 
+            'capture_backend' => 'mediamtx',
+
             'already_ready' => $alreadyReady,
 
             'wait_for_publisher' => $waitForPublisher,
@@ -231,6 +354,8 @@ class RecordingCaptureService
             'success' => true,
 
             'recording' => $result,
+
+            'capture_backend' => 'mediamtx',
 
             'activation_ms' => $activationMs,
 

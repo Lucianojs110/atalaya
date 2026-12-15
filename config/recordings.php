@@ -90,6 +90,10 @@ return [
     */
 
     'capture' => [
+        'hikconnect_direct' => (bool) env(
+            'RECORDINGS_HIKCONNECT_DIRECT',
+            false
+        ),
 
         'enabled' => (bool) env(
             'RECORDINGS_CAPTURE_ENABLED',
