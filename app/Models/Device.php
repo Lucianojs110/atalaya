@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Device extends Model
 {
@@ -171,6 +172,11 @@ class Device extends Model
         return $this->hasMany(DeviceEvent::class);
     }
 
+    public function webhook(): HasOne
+    {
+        return $this->hasOne(DeviceWebhook::class);
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Scopes
@@ -271,6 +277,11 @@ class Device extends Model
     | Métodos generales
     |--------------------------------------------------------------------------
     */
+
+    public function hasActiveWebhook(): bool
+    {
+        return $this->webhook?->isEnabled() ?? false;
+    }
 
     public function isOnline(): bool
     {

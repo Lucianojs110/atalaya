@@ -914,6 +914,14 @@
 
         @endif
 
+        {{-- RECEPCIÓN DE EVENTOS HTTP --}}
+
+        @if ($brand === 'hikvision')
+            <flux:separator />
+
+            @include('livewire.devices.partials.form.webhook')
+        @endif
+
         <flux:separator />
 
         {{-- CONFIGURACIÓN ADICIONAL --}}

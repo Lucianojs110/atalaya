@@ -20,6 +20,7 @@ use App\Livewire\Devices\Concerns\HasEzviz;
 use App\Livewire\Devices\Concerns\HasDahuaP2p;
 use App\Livewire\Devices\Concerns\HasAutoRegister;
 use App\Livewire\Devices\Concerns\HasDeviceDeletion;
+use App\Livewire\Devices\Concerns\HasDeviceWebhook;
 
 class Devices extends Component
 {
@@ -34,6 +35,7 @@ class Devices extends Component
     use HasDahuaP2p;
     use HasAutoRegister;
     use HasDeviceDeletion;
+    use HasDeviceWebhook;
 
     #[Locked]
     public ?int $siteId = null;
