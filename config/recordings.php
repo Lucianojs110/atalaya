@@ -2,21 +2,9 @@
 
 return [
 
-    /*
-    |--------------------------------------------------------------------------
-    | Ejecutables FFmpeg
-    |--------------------------------------------------------------------------
-    */
+    'ffmpeg_path' => env('FFMPEG_PATH', 'ffmpeg'),
 
-    'ffmpeg_path' => env(
-        'FFMPEG_PATH',
-        'ffmpeg'
-    ),
-
-    'ffprobe_path' => env(
-        'FFPROBE_PATH',
-        'ffprobe'
-    ),
+    'ffprobe_path' => env('FFPROBE_PATH', 'ffprobe'),
 
     /*
     |--------------------------------------------------------------------------
@@ -80,41 +68,6 @@ return [
         ),
 
         'container' => 'mp4',
-
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Motor de captura concurrente
-    |--------------------------------------------------------------------------
-    */
-
-    'capture' => [
-        'hikconnect_direct' => (bool) env(
-            'RECORDINGS_HIKCONNECT_DIRECT',
-            false
-        ),
-
-        'enabled' => (bool) env(
-            'RECORDINGS_CAPTURE_ENABLED',
-            false
-        ),
-
-        'camera_ids' => array_values(
-            array_filter(
-                array_map(
-                    'intval',
-                    explode(
-                        ',',
-                        (string) env(
-                            'RECORDINGS_CAPTURE_CAMERA_IDS',
-                            ''
-                        )
-                    )
-                ),
-                fn(int $id) => $id > 0
-            )
-        ),
 
     ],
 

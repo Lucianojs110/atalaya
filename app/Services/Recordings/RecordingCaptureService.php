@@ -103,18 +103,17 @@ class RecordingCaptureService
         | Captura directa HikConnect
         |--------------------------------------------------------------------------
         |
-        | Debe ejecutarse antes de activar MediaMTX.
-        | De esta manera conservamos el primer IDR.
+        | Se selecciona automáticamente según el dispositivo.
+        | No requiere configuraciones adicionales por cámara.
         |
-        | Si la transmisión ya existe, utilizamos Recorder
-        | sin interrumpir la conexión activa.
+        | Debe ejecutarse antes de activar MediaMTX para
+        | conservar el primer IDR recibido desde HikConnect.
         |
         */
 
         if (
             $device->usesHikConnect()
             && ! $recordAudio
-            && config('recordings.capture.hikconnect_direct', false)
         ) {
 
             $camera->refresh();
@@ -136,13 +135,9 @@ class RecordingCaptureService
             try {
 
                 $result = $this->hikConnectService->startRecording(
-
                     stream: $stream,
-
                     recording: $recording,
-
                     duration: $duration,
-
                 );
 
                 $requestMs = round(
@@ -156,7 +151,6 @@ class RecordingCaptureService
                 Log::info(
                     'Captura directa HikConnect solicitada',
                     [
-
                         'recording_id' => $recording->id,
 
                         'recording_uuid' => $recording->uuid,
@@ -170,7 +164,6 @@ class RecordingCaptureService
                         'request_ms' => $requestMs,
 
                         'total_ms' => $totalMs,
-
                     ]
                 );
 
@@ -193,11 +186,11 @@ class RecordingCaptureService
 
                 /*
                 |--------------------------------------------------------------------------
-                | Solo utilizar alternativa ante conflicto confirmado
+                | Transmisión existente
                 |--------------------------------------------------------------------------
                 |
-                | No ejecutar otra captura ante errores HTTP ambiguos,
-                | porque HikConnect podría haber aceptado la solicitud.
+                | Solo utilizar MediaMTX cuando HikConnect confirma
+                | que la transmisión ya está activa.
                 |
                 */
 
@@ -209,13 +202,11 @@ class RecordingCaptureService
                 Log::info(
                     'HikConnect activo: utilizando Recorder',
                     [
-
                         'recording_id' => $recording->id,
 
                         'camera_id' => $camera->id,
 
                         'stream_id' => $stream->id,
-
                     ]
                 );
             }
@@ -223,7 +214,7 @@ class RecordingCaptureService
 
         /*
         |--------------------------------------------------------------------------
-        | Identificar tipo de transmisión
+        | Captura mediante MediaMTX
         |--------------------------------------------------------------------------
         */
 
@@ -231,12 +222,6 @@ class RecordingCaptureService
             $device->usesHikConnect()
             || $device->usesEzviz()
             || $device->usesAutoRegister();
-
-        /*
-        |--------------------------------------------------------------------------
-        | Activar transmisión
-        |--------------------------------------------------------------------------
-        */
 
         $activationStartedAt = microtime(true);
 
@@ -319,7 +304,7 @@ class RecordingCaptureService
 
         /*
         |--------------------------------------------------------------------------
-        | Registrar métricas de activación
+        | Registrar métricas
         |--------------------------------------------------------------------------
         */
 

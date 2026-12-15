@@ -51,7 +51,7 @@ class RecordEventJob implements ShouldQueue
 
     /*
     |--------------------------------------------------------------------------
-    | Ejecutar grabaciÃ³n
+    | Ejecutar grabación
     |--------------------------------------------------------------------------
     */
 
@@ -92,6 +92,7 @@ class RecordEventJob implements ShouldQueue
             $job->scheduled_at
             && $job->scheduled_at->isFuture()
         ) {
+
             $this->release(
                 max(
                     1,
@@ -117,7 +118,7 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Validar cÃ¡mara y privacidad
+            | Validar cámara y privacidad
             |--------------------------------------------------------------------------
             */
 
@@ -126,6 +127,7 @@ class RecordEventJob implements ShouldQueue
                 || ! $activationService->isOperational($camera)
                 || $job->isStopRequested()
             ) {
+
                 $job->markCancelled();
 
                 return;
@@ -136,14 +138,15 @@ class RecordEventJob implements ShouldQueue
                 || ! $stream->is_active
                 || (int) $stream->camera_id !== (int) $camera->id
             ) {
+
                 throw new RuntimeException(
-                    'El stream de grabaciÃ³n no estÃ¡ disponible.'
+                    'El stream de grabación no está disponible.'
                 );
             }
 
             /*
             |--------------------------------------------------------------------------
-            | ConfiguraciÃ³n de grabaciÃ³n
+            | Configuración de grabación
             |--------------------------------------------------------------------------
             */
 
@@ -155,21 +158,20 @@ class RecordEventJob implements ShouldQueue
             $historicalPlayback =
                 $recordingSource === 'sd_playback';
 
-            $recorderCameraIds = config(
-                'recordings.capture.camera_ids',
-                []
-            );
+            /*
+            |--------------------------------------------------------------------------
+            | Selección automática del motor
+            |--------------------------------------------------------------------------
+            |
+            | Las capturas en vivo utilizan Recorder.
+            | El servicio de captura selecciona automáticamente
+            | HikConnect directo o MediaMTX.
+            |
+            | El playback histórico conserva su motor actual.
+            |
+            */
 
-            $useRecorder = ! $historicalPlayback
-                && (bool) config(
-                    'recordings.capture.enabled',
-                    false
-                )
-                && in_array(
-                    (int) $camera->id,
-                    $recorderCameraIds,
-                    true
-                );
+            $useRecorder = ! $historicalPlayback;
 
             $playback = $metadata['playback'] ?? [];
 
@@ -205,7 +207,7 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Validar grabaciÃ³n histÃ³rica
+            | Validar grabación histórica
             |--------------------------------------------------------------------------
             */
 
@@ -214,7 +216,7 @@ class RecordEventJob implements ShouldQueue
                 if ($camera->device?->brand !== 'ezviz') {
 
                     throw new RuntimeException(
-                        'La cÃ¡mara no es compatible con playback EZVIZ.'
+                        'La cámara no es compatible con playback EZVIZ.'
                     );
                 }
 
@@ -226,7 +228,7 @@ class RecordEventJob implements ShouldQueue
                 ) {
 
                     throw new RuntimeException(
-                        'La configuraciÃ³n de playback estÃ¡ incompleta.'
+                        'La configuración de playback está incompleta.'
                     );
                 }
 
@@ -248,20 +250,18 @@ class RecordEventJob implements ShouldQueue
                 ) {
 
                     throw new RuntimeException(
-                        'El intervalo histÃ³rico debe ser de hasta 300 segundos.'
+                        'El intervalo histórico debe ser de hasta 300 segundos.'
                     );
                 }
 
                 if ($playbackEndedAt->isFuture()) {
 
                     throw new RuntimeException(
-                        'El intervalo histÃ³rico todavÃ­a no finalizÃ³.'
+                        'El intervalo histórico todavía no finalizó.'
                     );
                 }
 
                 $duration = $playbackDuration;
-
-                // El playback EZVIZ todavÃ­a no incluye audio.
 
                 $recordAudio = false;
             }
@@ -278,7 +278,7 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Crear registro de grabaciÃ³n
+            | Crear registro de grabación
             |--------------------------------------------------------------------------
             */
 
@@ -360,7 +360,7 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Marcar trabajo en ejecuciÃ³n
+            | Marcar trabajo en ejecución
             |--------------------------------------------------------------------------
             */
 
@@ -371,26 +371,41 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Recuperar grabaciÃ³n histÃ³rica EZVIZ
+            | Captura asíncrona
             |--------------------------------------------------------------------------
+            |
+            | Laravel solicita la captura y libera el worker.
+            | El resultado se recibe mediante el callback existente.
+            |
             */
 
             if ($useRecorder) {
 
                 $captureService->start(
+
                     recording: $recording,
+
                     stream: $stream,
+
                     duration: $duration,
-                    recordAudio: $recordAudio
+
+                    recordAudio: $recordAudio,
+
                 );
 
                 return;
             }
 
+            /*
+            |--------------------------------------------------------------------------
+            | Recuperar grabación histórica EZVIZ
+            |--------------------------------------------------------------------------
+            */
+
             if ($historicalPlayback) {
 
                 Log::info(
-                    'Recuperando grabaciÃ³n histÃ³rica EZVIZ',
+                    'Recuperando grabación histórica EZVIZ',
                     [
 
                         'recording_job_id' => $job->id,
@@ -439,7 +454,7 @@ class RecordEventJob implements ShouldQueue
 
                 /*
                 |--------------------------------------------------------------------------
-                | GrabaciÃ³n tradicional mediante FFmpeg
+                | Grabación tradicional mediante FFmpeg
                 |--------------------------------------------------------------------------
                 */
 
@@ -466,13 +481,13 @@ class RecordEventJob implements ShouldQueue
 
                 throw new RuntimeException(
                     $result['error']
-                        ?? 'No se pudo completar la grabaciÃ³n.'
+                        ?? 'No se pudo completar la grabación.'
                 );
             }
 
             /*
             |--------------------------------------------------------------------------
-            | Verificar cancelaciÃ³n de descarga histÃ³rica
+            | Verificar cancelación de descarga histórica
             |--------------------------------------------------------------------------
             */
 
@@ -501,7 +516,7 @@ class RecordEventJob implements ShouldQueue
                     }
 
                     $recording->markFailed(
-                        'GrabaciÃ³n histÃ³rica cancelada.'
+                        'Grabación histórica cancelada.'
                     );
 
                     $job->markCancelled();
@@ -512,7 +527,7 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Finalizar grabaciÃ³n local
+            | Finalizar grabación local
             |--------------------------------------------------------------------------
             */
 
@@ -614,7 +629,7 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Registrar error de grabaciÃ³n
+            | Registrar error de grabación
             |--------------------------------------------------------------------------
             */
 
@@ -638,7 +653,7 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | No reintentar cÃ¡maras desactivadas
+            | No reintentar cámaras desactivadas
             |--------------------------------------------------------------------------
             */
 
@@ -679,12 +694,12 @@ class RecordEventJob implements ShouldQueue
 
         /*
         |--------------------------------------------------------------------------
-        | GrabaciÃ³n completada
+        | Grabación completada
         |--------------------------------------------------------------------------
         */
 
         Log::info(
-            'GrabaciÃ³n por evento completada',
+            'Grabación por evento completada',
             [
 
                 'recording_job_id' => $job->id,
@@ -719,7 +734,7 @@ class RecordEventJob implements ShouldQueue
             )->afterCommit();
 
             Log::info(
-                'Subida de grabaciÃ³n solicitada',
+                'Subida de grabación solicitada',
                 [
 
                     'recording_id' => $recording->id,
@@ -737,16 +752,8 @@ class RecordEventJob implements ShouldQueue
 
             /*
             |--------------------------------------------------------------------------
-            | Conservar grabaciÃ³n local
+            | Conservar grabación local
             |--------------------------------------------------------------------------
-            |
-            | Si falla el despacho, mantenemos el video
-            | disponible y pendiente de subida.
-            |
-            | No eliminamos el archivo.
-            | No modificamos el estado COMPLETED.
-            | No volvemos a ejecutar la grabaciÃ³n.
-            |
             */
 
             Log::warning(
@@ -783,7 +790,7 @@ class RecordEventJob implements ShouldQueue
         }
 
         $error = $exception?->getMessage()
-            ?? 'El worker de grabaciÃ³n finalizÃ³ inesperadamente.';
+            ?? 'El worker de grabación finalizó inesperadamente.';
 
         DB::transaction(function () use (
             $job,
@@ -819,7 +826,7 @@ class RecordEventJob implements ShouldQueue
         });
 
         Log::error(
-            'Error definitivo de grabaciÃ³n por evento',
+            'Error definitivo de grabación por evento',
             [
 
                 'recording_job_id' => $job->id,
