@@ -29,7 +29,21 @@ Route::post(
 
 /*
 |--------------------------------------------------------------------------
-| Webhook dinámico de dispositivos
+| Webhook de dispositivos
+|--------------------------------------------------------------------------
+*/
+
+Route::post(
+    '/w/{token}',
+    DeviceWebhookController::class
+)
+    ->where('token', '[a-zA-Z0-9]{8}')
+    ->middleware('throttle:120,1')
+    ->name('webhooks.device');
+
+/*
+|--------------------------------------------------------------------------
+| Compatibilidad con webhooks anteriores
 |--------------------------------------------------------------------------
 */
 
@@ -39,4 +53,4 @@ Route::post(
 )
     ->where('token', '[a-f0-9]{64}')
     ->middleware('throttle:120,1')
-    ->name('webhooks.device');
+    ->name('webhooks.device.legacy');

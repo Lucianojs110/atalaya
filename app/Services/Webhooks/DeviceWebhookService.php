@@ -5,6 +5,7 @@ namespace App\Services\Webhooks;
 use App\Models\Device;
 use App\Models\DeviceWebhook;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 class DeviceWebhookService
@@ -64,7 +65,16 @@ class DeviceWebhookService
 
     protected function generateToken(): string
     {
-        return bin2hex(random_bytes(32));
+        do {
+
+            $token = Str::random(8);
+
+            $exists = DeviceWebhook::withTrashed()
+                ->where('token_hash', $this->hashToken($token))
+                ->exists();
+        } while ($exists);
+
+        return $token;
     }
 
     protected function hashToken(string $token): string
@@ -103,7 +113,10 @@ class DeviceWebhookService
 
     public function resolve(string $token): ?DeviceWebhook
     {
-        if (! preg_match('/^[a-f0-9]{64}$/D', $token)) {
+        if (! preg_match(
+            '/^(?:[a-zA-Z0-9]{8}|[a-f0-9]{64})$/D',
+            $token
+        )) {
             return null;
         }
 
@@ -128,7 +141,13 @@ class DeviceWebhookService
 
     public function getPath(DeviceWebhook $webhook): string
     {
-        return '/api/webhooks/' . $webhook->token;
+        $token = $webhook->token;
+
+        if (strlen($token) === 64) {
+            return '/api/webhooks/' . $token;
+        }
+
+        return '/api/w/' . $token;
     }
 
     public function getUrl(DeviceWebhook $webhook): string
