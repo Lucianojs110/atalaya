@@ -39,6 +39,10 @@
     @else
         @php
             $webhook = $this->deviceWebhook;
+
+            $isDahua = $brand === 'dahua';
+
+            $requiresRegeneration = $isDahua && ($webhook['requires_token_regeneration'] ?? false);
         @endphp
 
         @if (!$webhook)
@@ -59,7 +63,7 @@
                         </flux:heading>
 
                         <flux:text class="mt-1 text-xs">
-                            Generá una URL única para recibir
+                            Generá una configuración única para recibir
                             los eventos de este dispositivo.
                         </flux:text>
 
@@ -91,7 +95,7 @@
                         <flux:icon.link class="size-5 text-zinc-500" />
 
                         <flux:heading>
-                            Webhook del dispositivo
+                            Webhook {{ $isDahua ? 'Dahua' : 'Hikvision' }}
                         </flux:heading>
 
                     </div>
@@ -104,251 +108,350 @@
 
                 </div>
 
-                {{-- URL COMPLETA --}}
+                {{-- TOKEN ANTERIOR DAHUA --}}
 
-                <div class="space-y-1">
+                @if ($requiresRegeneration)
 
-                    <flux:text class="text-xs">
-                        URL del webhook
-                    </flux:text>
+                    <div
+                        class="space-y-3 rounded-lg border
+                                border-amber-200 bg-amber-50 p-4
+                                dark:border-amber-900
+                                dark:bg-amber-950/50">
 
-                    <div class="flex items-center gap-2" x-data="{
-                        copied: false,
-                    
-                        async copy() {
-                            const input = this.$refs.field;
-                    
-                            try {
-                                if (navigator.clipboard && window.isSecureContext) {
-                                    await navigator.clipboard.writeText(input.value);
-                                } else {
-                                    throw new Error('Clipboard unavailable');
-                                }
-                            } catch (error) {
-                                input.focus();
-                                input.select();
-                                input.setSelectionRange(0, input.value.length);
-                    
-                                try {
-                                    if (!document.execCommand('copy')) {
-                                        throw new Error('Copy failed');
-                                    }
-                                } catch (fallbackError) {
-                                    alert('Seleccioná el texto y presioná Ctrl+C.');
-                                    return;
-                                }
-                            }
-                    
-                            this.copied = true;
-                    
-                            setTimeout(() => {
-                                this.copied = false;
-                            }, 2000);
-                        }
-                    }">
+                        <div class="flex items-start gap-3">
 
-                        <input type="text" readonly x-ref="field" value="{{ $webhook['url'] }}"
-                            x-on:click="$el.select()"
-                            class="min-w-0 flex-1 rounded-lg border
-                                   border-zinc-200 bg-zinc-50 p-2.5
-                                   font-mono text-xs
-                                   dark:border-zinc-700
-                                   dark:bg-zinc-800" />
+                            <flux:icon.exclamation-triangle
+                                class="mt-0.5 size-5 shrink-0
+                                       text-amber-600 dark:text-amber-400" />
 
-                        <flux:button type="button" size="sm" icon="clipboard" x-on:click.prevent="copy()">
+                            <div class="space-y-1">
 
-                            <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
+                                <div
+                                    class="text-sm font-medium
+                                            text-amber-800
+                                            dark:text-amber-300">
+
+                                    Actualización de webhook requerida
+
+                                </div>
+
+                                <div
+                                    class="text-xs text-amber-700
+                                            dark:text-amber-400">
+
+                                    Este dispositivo utiliza un token
+                                    anterior que no es compatible con
+                                    la configuración mediante subdominios.
+
+                                    Regenerá el token para obtener
+                                    la nueva dirección del servidor Dahua.
+
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                        <flux:button type="button" size="sm" icon="arrow-path"
+                            wire:click="regenerateDeviceWebhook"
+                            wire:confirm="La URL anterior dejará de funcionar. ¿Regenerar el token?"
+                            wire:loading.attr="disabled">
+
+                            Regenerar token
 
                         </flux:button>
 
                     </div>
+                @else
+                    {{-- CONFIGURACIÓN DEL DISPOSITIVO --}}
 
-                    <flux:text class="text-xs">
-                        Esta URL contiene un token privado.
-                        No la compartas con terceros.
-                    </flux:text>
+                    <flux:separator />
 
-                </div>
+                    <div class="space-y-1">
 
-                <flux:separator />
+                        <flux:heading>
+                            Configuración en el dispositivo
+                        </flux:heading>
 
-                {{-- CONFIGURACIÓN DEL EQUIPO --}}
+                        @if ($isDahua)
+                            <flux:text class="text-xs">
+                                Ingresá a Red → Centro de alarmas
+                                (Alarm Center), habilitá el servicio
+                                y completá los siguientes campos.
+                            </flux:text>
+                        @else
+                            <flux:text class="text-xs">
+                                Ingresá a la configuración de red avanzada
+                                del equipo Hikvision y buscá la opción
+                                HTTP Listening o Servidor HTTP.
+                            </flux:text>
+                        @endif
 
-                <flux:heading>
-                    Configuración en el dispositivo
-                </flux:heading>
+                    </div>
 
-                @if ($brand === 'hikvision')
-                    <flux:text class="text-xs">
-                        Ingresá a la configuración de red avanzada
-                        del equipo Hikvision y buscá la opción
-                        HTTP Listening o Servidor HTTP.
-                    </flux:text>
-                @elseif ($brand === 'dahua')
-                    <flux:text class="text-xs">
-                        Ingresá a la configuración de red del
-                        dispositivo Dahua y buscá la opción
-                        Centro de alarmas (Alarm Center).
+                    {{-- CAMPOS DE CONFIGURACIÓN --}}
 
-                        Si el equipo admite el protocolo HTTP o HTTPS,
-                        habilitalo y utilizá los siguientes datos.
-                    </flux:text>
-                @endif
+                    @php
+                        $configurationFields = [
+                            [
+                                'key' => 'host',
+                                'label' => 'Dirección del servidor',
+                                'value' => $webhook['host'],
+                                'full_width' => true,
+                            ],
+                            [
+                                'key' => 'protocol',
+                                'label' => 'Protocolo',
+                                'value' => $webhook['protocol'],
+                                'full_width' => false,
+                            ],
+                            [
+                                'key' => 'port',
+                                'label' => 'Puerto',
+                                'value' => $webhook['port'],
+                                'full_width' => false,
+                            ],
+                        ];
 
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        if ($isDahua) {
+                            $configurationFields[] = [
+                                'key' => 'image_upload_path',
+                                'label' => 'Ruta de subida de imágenes',
+                                'value' => $webhook['image_upload_path'] ?? '',
+                                'full_width' => true,
+                            ];
+                        } else {
+                            $configurationFields[] = [
+                                'key' => 'path',
+                                'label' => 'Ruta / URL del servidor HTTP',
+                                'value' => $webhook['path'],
+                                'full_width' => true,
+                            ];
+                        }
+                    @endphp
 
-                    {{-- SERVIDOR --}}
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+
+                        @foreach ($configurationFields as $field)
+                            <div wire:key="webhook-field-{{ $field['key'] }}" @class(['space-y-1', 'sm:col-span-2' => $field['full_width']])>
+
+                                <flux:text class="text-xs">
+
+                                    {{ $field['label'] }}
+
+                                </flux:text>
+
+                                <div class="flex items-center gap-2" x-data="{
+                                    copied: false,
+
+                                    async copy() {
+                                        const input = this.$refs.field;
+
+                                        try {
+                                            if (
+                                                navigator.clipboard &&
+                                                window.isSecureContext
+                                            ) {
+                                                await navigator.clipboard.writeText(
+                                                    input.value
+                                                );
+                                            } else {
+                                                throw new Error('Clipboard unavailable');
+                                            }
+                                        } catch (error) {
+                                            input.focus();
+                                            input.select();
+
+                                            input.setSelectionRange(
+                                                0,
+                                                input.value.length
+                                            );
+
+                                            try {
+                                                if (!document.execCommand('copy')) {
+                                                    throw new Error('Copy failed');
+                                                }
+                                            } catch (fallbackError) {
+                                                alert(
+                                                    'Seleccioná el texto y presioná Ctrl+C.'
+                                                );
+
+                                                return;
+                                            }
+                                        }
+
+                                        this.copied = true;
+
+                                        setTimeout(() => {
+                                            this.copied = false;
+                                        }, 2000);
+                                    }
+                                }">
+
+                                    <input type="text" readonly x-ref="field" value="{{ $field['value'] }}"
+                                        x-on:click="$el.select()"
+                                        class="min-w-0 flex-1 rounded-lg border
+                                               border-zinc-200 bg-zinc-50 p-2.5
+                                               font-mono text-xs
+                                               dark:border-zinc-700
+                                               dark:bg-zinc-800" />
+
+                                    <flux:button type="button" size="sm" icon="clipboard"
+                                        x-on:click.prevent="copy()">
+
+                                        <span x-text="copied ? 'Copiado' : 'Copiar'">
+                                        </span>
+
+                                    </flux:button>
+
+                                </div>
+
+                            </div>
+                        @endforeach
+
+                    </div>
+
+                    {{-- INFORMACIÓN ESPECÍFICA DAHUA --}}
+
+                    @if ($isDahua)
+                        <div
+                            class="space-y-2 rounded-lg border
+                                    border-zinc-200 bg-zinc-50 p-3
+                                    dark:border-zinc-700
+                                    dark:bg-zinc-800/50">
+
+                            <div class="flex items-center gap-2">
+
+                                <flux:icon.information-circle class="size-4 shrink-0 text-zinc-500" />
+
+                                <div class="text-xs font-medium">
+
+                                    Notificación automática de eventos
+
+                                </div>
+
+                            </div>
+
+                            <div class="break-all font-mono text-xs">
+
+                                {{ $webhook['notification_path'] ?? '/cgi-bin/NotifyEvent' }}
+
+                            </div>
+
+                            <flux:text class="text-xs">
+                                Dahua utiliza esta ruta automáticamente.
+                                No es necesario ingresarla en la dirección
+                                del servidor ni en la ruta de subida
+                                de imágenes.
+                            </flux:text>
+
+                        </div>
+
+                        <flux:text class="text-xs">
+                            La recepción de imágenes todavía no está
+                            implementada. La ruta indicada se reserva
+                            para una futura integración.
+                        </flux:text>
+                    @endif
+
+                    <flux:separator />
+
+                    {{-- URL COMPLETA --}}
 
                     <div class="space-y-1">
 
                         <flux:text class="text-xs">
-                            Dirección del servidor
+
+                            {{ $isDahua ? 'URL de recepción de eventos' : 'URL del webhook' }}
+
                         </flux:text>
 
-                        <div
-                            class="break-all rounded-lg border
-                                    border-zinc-200 bg-zinc-50 p-3
-                                    font-mono text-sm
-                                    dark:border-zinc-700
-                                    dark:bg-zinc-800">
+                        <div class="flex items-center gap-2" x-data="{
+                            copied: false,
 
-                            {{ $webhook['host'] }}
+                            async copy() {
+                                const input = this.$refs.field;
+
+                                try {
+                                    if (
+                                        navigator.clipboard &&
+                                        window.isSecureContext
+                                    ) {
+                                        await navigator.clipboard.writeText(
+                                            input.value
+                                        );
+                                    } else {
+                                        throw new Error('Clipboard unavailable');
+                                    }
+                                } catch (error) {
+                                    input.focus();
+                                    input.select();
+
+                                    input.setSelectionRange(
+                                        0,
+                                        input.value.length
+                                    );
+
+                                    try {
+                                        if (!document.execCommand('copy')) {
+                                            throw new Error('Copy failed');
+                                        }
+                                    } catch (fallbackError) {
+                                        alert(
+                                            'Seleccioná el texto y presioná Ctrl+C.'
+                                        );
+
+                                        return;
+                                    }
+                                }
+
+                                this.copied = true;
+
+                                setTimeout(() => {
+                                    this.copied = false;
+                                }, 2000);
+                            }
+                        }">
+
+                            <input type="text" readonly x-ref="field" value="{{ $webhook['url'] }}"
+                                x-on:click="$el.select()"
+                                class="min-w-0 flex-1 rounded-lg border
+                                       border-zinc-200 bg-zinc-50 p-2.5
+                                       font-mono text-xs
+                                       dark:border-zinc-700
+                                       dark:bg-zinc-800" />
+
+                            <flux:button type="button" size="sm" icon="clipboard" x-on:click.prevent="copy()">
+
+                                <span x-text="copied ? 'Copiado' : 'Copiar'">
+                                </span>
+
+                            </flux:button>
 
                         </div>
-
-                    </div>
-
-                    {{-- PROTOCOLO --}}
-
-                    <div class="space-y-1">
 
                         <flux:text class="text-xs">
-                            Protocolo
+                            Esta dirección contiene un token privado.
+                            No la compartas con terceros.
                         </flux:text>
-
-                        <div
-                            class="rounded-lg border
-                                    border-zinc-200 bg-zinc-50 p-3
-                                    font-mono text-sm
-                                    dark:border-zinc-700
-                                    dark:bg-zinc-800">
-
-                            {{ $webhook['protocol'] }}
-
-                        </div>
 
                     </div>
 
-                    {{-- PUERTO --}}
+                    {{-- MÉTODO HTTP --}}
 
-                    <div class="space-y-1">
-
-                        <flux:text class="text-xs">
-                            Puerto
-                        </flux:text>
-
-                        <div
-                            class="rounded-lg border
-                                    border-zinc-200 bg-zinc-50 p-3
-                                    font-mono text-sm
-                                    dark:border-zinc-700
-                                    dark:bg-zinc-800">
-
-                            {{ $webhook['port'] }}
-
-                        </div>
-
-                    </div>
-
-                    {{-- MÉTODO --}}
-
-                    <div class="space-y-1">
+                    <div class="flex items-center justify-between gap-3">
 
                         <flux:text class="text-xs">
                             Método HTTP
                         </flux:text>
 
-                        <div
-                            class="rounded-lg border
-                                    border-zinc-200 bg-zinc-50 p-3
-                                    font-mono text-sm
-                                    dark:border-zinc-700
-                                    dark:bg-zinc-800">
-
+                        <span class="font-mono text-xs font-medium">
                             POST
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-                {{-- RUTA --}}
-
-                <div class="space-y-1">
-
-                    <flux:text class="text-xs">
-
-                        @if ($brand === 'dahua')
-                            Ruta de subida de imágenes
-                        @else
-                            Ruta / URL del servidor HTTP
-                        @endif
-
-                    </flux:text>
-
-                    <div class="flex items-center gap-2" x-data="{
-                        copied: false,
-                    
-                        async copy() {
-                            const input = this.$refs.field;
-                    
-                            try {
-                                if (navigator.clipboard && window.isSecureContext) {
-                                    await navigator.clipboard.writeText(input.value);
-                                } else {
-                                    throw new Error('Clipboard unavailable');
-                                }
-                            } catch (error) {
-                                input.focus();
-                                input.select();
-                                input.setSelectionRange(0, input.value.length);
-                    
-                                try {
-                                    if (!document.execCommand('copy')) {
-                                        throw new Error('Copy failed');
-                                    }
-                                } catch (fallbackError) {
-                                    alert('Seleccioná el texto y presioná Ctrl+C.');
-                                    return;
-                                }
-                            }
-                    
-                            this.copied = true;
-                    
-                            setTimeout(() => {
-                                this.copied = false;
-                            }, 2000);
-                        }
-                    }">
-
-                        <input type="text" readonly x-ref="field" value="{{ $webhook['path'] }}"
-                            x-on:click="$el.select()"
-                            class="min-w-0 flex-1 rounded-lg border
-                                   border-zinc-200 bg-zinc-50 p-2.5
-                                   font-mono text-xs
-                                   dark:border-zinc-700
-                                   dark:bg-zinc-800" />
-
-                        <flux:button type="button" size="sm" icon="clipboard" x-on:click.prevent="copy()">
-
-                            <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
-
-                        </flux:button>
+                        </span>
 
                     </div>
 
-                </div>
+                @endif
 
                 <flux:separator />
 
@@ -376,7 +479,7 @@
 
                         <div class="text-xl font-semibold">
 
-                            {{ number_format($webhook['received_count'], 0, ',', '.') }}
+                            {{ number_format($webhook['received_count'] ?? 0, 0, ',', '.') }}
 
                         </div>
 
@@ -393,7 +496,7 @@
                             class="text-xl font-semibold
                                     text-green-600 dark:text-green-400">
 
-                            {{ number_format($webhook['processed_count'], 0, ',', '.') }}
+                            {{ number_format($webhook['processed_count'] ?? 0, 0, ',', '.') }}
 
                         </div>
 
@@ -410,7 +513,7 @@
                             class="text-xl font-semibold
                                     text-red-600 dark:text-red-400">
 
-                            {{ number_format($webhook['failed_count'], 0, ',', '.') }}
+                            {{ number_format($webhook['failed_count'] ?? 0, 0, ',', '.') }}
 
                         </div>
 
@@ -474,7 +577,7 @@
                             Última IP
                         </flux:text>
 
-                        <span class="text-right font-mono">
+                        <span class="break-all text-right font-mono">
 
                             {{ $webhook['last_ip'] ?? '—' }}
 
@@ -484,14 +587,18 @@
 
                 </div>
 
-                @if ($webhook['last_error'])
+                {{-- ÚLTIMO ERROR --}}
+
+                @if (!empty($webhook['last_error']))
                     <div
                         class="rounded-lg bg-red-50 p-3
                                 text-xs text-red-700
                                 dark:bg-red-950 dark:text-red-300">
 
                         <div class="mb-1 font-medium">
+
                             Último error registrado
+
                         </div>
 
                         {{ $webhook['last_error'] }}
@@ -522,14 +629,16 @@
                         </flux:button>
                     @endif
 
-                    <flux:button type="button" size="sm" variant="ghost" icon="arrow-path"
-                        wire:click="regenerateDeviceWebhook"
-                        wire:confirm="La URL anterior dejará de funcionar. ¿Regenerar el token?"
-                        wire:loading.attr="disabled">
+                    @if (!$requiresRegeneration)
+                        <flux:button type="button" size="sm" variant="ghost" icon="arrow-path"
+                            wire:click="regenerateDeviceWebhook"
+                            wire:confirm="La URL anterior dejará de funcionar. ¿Regenerar el token?"
+                            wire:loading.attr="disabled">
 
-                        Regenerar token
+                            Regenerar token
 
-                    </flux:button>
+                        </flux:button>
+                    @endif
 
                 </div>
 

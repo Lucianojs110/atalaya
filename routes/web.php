@@ -1,8 +1,6 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Http\Request;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 
 use App\Livewire\Sites\Index as SitesIndex;
@@ -20,69 +18,31 @@ use App\Livewire\Customer\Recordings as CustomerRecordings;
 
 use App\Http\Controllers\Streaming\MediaMTXController;
 use App\Http\Controllers\Customer\MediaController;
+use App\Http\Controllers\Webhooks\DeviceWebhookController;
 
 /*
 |--------------------------------------------------------------------------
-| Dahua - Centro de alarmas (diagnóstico temporal)
+| Dahua - Centro de alarmas
 |--------------------------------------------------------------------------
+|
+| El dispositivo se identifica mediante el token incluido
+| en el subdominio:
+|
+| dh-TOKEN.lajugada.online
+|
+| Dahua envía automáticamente las notificaciones a:
+|
+| /cgi-bin/NotifyEvent
+|
 */
 
-Route::post('/cgi-bin/NotifyEvent', function (Request $request) {
-
-    $body = $request->getContent();
-
-    $contentType = strtolower(
-        $request->header('Content-Type', '')
-    );
-
-    $isText = str_contains($contentType, 'json')
-        || str_contains($contentType, 'xml')
-        || str_starts_with($contentType, 'text/');
-
-    $preview = null;
-
-    if ($isText) {
-        $preview = substr($body, 0, 8192);
-
-        $preview = preg_replace(
-            '/("(?:password|passwd|token|secret|authorization|username)"\s*:\s*)"[^"]*"/i',
-            '$1"[REDACTED]"',
-            $preview
-        );
-
-        $preview = preg_replace(
-            '/(<(?:password|passwd|token|secret|authorization|username)\b[^>]*>).*?(<\/[^>]+>)/is',
-            '$1[REDACTED]$2',
-            $preview
-        );
-    }
-
-    Log::warning('DAHUA NOTIFY EVENT DEBUG', [
-        'received_at' => now()->toIso8601String(),
-        'method' => $request->method(),
-        'path' => $request->path(),
-        'ip' => $request->ip(),
-
-        'headers' => [
-            'content_type' => $request->header('Content-Type'),
-            'content_length' => $request->header('Content-Length'),
-            'user_agent' => $request->header('User-Agent'),
-            'accept' => $request->header('Accept'),
-        ],
-
-        'query_fields' => array_keys($request->query()),
-        'input_fields' => array_keys($request->input()),
-        'file_fields' => array_keys($request->allFiles()),
-
-        'body_size' => strlen($body),
-        'body_truncated' => strlen($body) > 8192,
-        'raw_body' => $preview,
-    ]);
-
-    return response('OK', 200)
-        ->header('Content-Type', 'text/plain');
-})
-    ->withoutMiddleware([ValidateCsrfToken::class])
+Route::post(
+    '/cgi-bin/NotifyEvent',
+    [DeviceWebhookController::class, 'notifyDahua']
+)
+    ->withoutMiddleware([
+        ValidateCsrfToken::class,
+    ])
     ->middleware('throttle:60,1')
     ->name('webhooks.dahua.notify');
 

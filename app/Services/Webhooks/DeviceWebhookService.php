@@ -32,7 +32,7 @@ class DeviceWebhookService
 
                 if ($webhook->trashed()) {
 
-                    $token = $this->generateToken();
+                    $token = $this->generateToken($device);
 
                     $webhook->fill([
                         'token' => $token,
@@ -46,7 +46,7 @@ class DeviceWebhookService
                 return $webhook;
             }
 
-            $token = $this->generateToken();
+            $token = $this->generateToken($device);
 
             return DeviceWebhook::create([
                 'device_id' => $device->id,
@@ -63,16 +63,31 @@ class DeviceWebhookService
     |--------------------------------------------------------------------------
     */
 
-    protected function generateToken(): string
+    protected function generateToken(Device $device): string
     {
         do {
 
-            $token = Str::random(8);
+            $token = $device->brand === Device::BRAND_DAHUA
+                ? $this->generateDahuaToken()
+                : Str::random(8);
 
             $exists = DeviceWebhook::withTrashed()
                 ->where('token_hash', $this->hashToken($token))
                 ->exists();
         } while ($exists);
+
+        return $token;
+    }
+
+    protected function generateDahuaToken(): string
+    {
+        $characters = 'abcdefghijklmnopqrstuvwxyz0123456789';
+
+        $token = '';
+
+        for ($i = 0; $i < 8; $i++) {
+            $token .= $characters[random_int(0, strlen($characters) - 1)];
+        }
 
         return $token;
     }
@@ -94,7 +109,7 @@ class DeviceWebhookService
 
             $webhook = $this->getOrCreate($device);
 
-            $token = $this->generateToken();
+            $token = $this->generateToken($device);
 
             $webhook->update([
                 'token' => $token,
@@ -131,6 +146,67 @@ class DeviceWebhookService
         }
 
         return $webhook;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Identificar dispositivo Dahua mediante subdominio
+    |--------------------------------------------------------------------------
+    */
+
+    public function resolveFromHost(string $host): ?DeviceWebhook
+    {
+        $host = strtolower(rtrim($host, '.'));
+
+        $domain = preg_quote($this->getDahuaDomain(), '/');
+
+        if (! preg_match(
+            '/^dh-([a-z0-9]{8})\.' . $domain . '$/D',
+            $host,
+            $matches
+        )) {
+            return null;
+        }
+
+        $webhook = $this->resolve($matches[1]);
+
+        if (! $webhook) {
+            return null;
+        }
+
+        if ($webhook->device?->brand !== Device::BRAND_DAHUA) {
+            return null;
+        }
+
+        return $webhook;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Dominio para dispositivos Dahua
+    |--------------------------------------------------------------------------
+    */
+
+    protected function getDahuaDomain(): string
+    {
+        return 'lajugada.online';
+    }
+
+    public function getDahuaHost(DeviceWebhook $webhook): string
+    {
+        if (! preg_match(
+            '/^[a-z0-9]{8}$/D',
+            $webhook->token
+        )) {
+            throw new InvalidArgumentException(
+                'El token Dahua debe regenerarse para utilizar subdominios.'
+            );
+        }
+
+        return 'dh-'
+            . $webhook->token
+            . '.'
+            . $this->getDahuaDomain();
     }
 
     /*
@@ -186,7 +262,7 @@ class DeviceWebhookService
 
         $scheme = $parts['scheme'];
 
-        return [
+        $configuration = [
             'url' => $url,
             'host' => $parts['host'],
             'path' => $parts['path'],
@@ -194,6 +270,40 @@ class DeviceWebhookService
             'port' => $parts['port']
                 ?? ($scheme === 'https' ? 443 : 80),
         ];
+
+        if ($webhook->device?->brand === Device::BRAND_DAHUA) {
+
+            $validToken = preg_match(
+                '/^[a-z0-9]{8}$/D',
+                $webhook->token
+            ) === 1;
+
+            $configuration['requires_token_regeneration'] = ! $validToken;
+
+            $configuration['notification_path'] = '/cgi-bin/NotifyEvent';
+
+            $configuration['image_upload_path'] = $this->getPath($webhook);
+
+            if ($validToken) {
+
+                $host = $this->getDahuaHost($webhook);
+
+                $configuration['host'] = $host;
+
+                $configuration['url'] = $scheme
+                    . '://'
+                    . $host
+                    . '/cgi-bin/NotifyEvent';
+
+                $configuration['protocol'] = strtoupper($scheme);
+
+                $configuration['port'] = $scheme === 'https'
+                    ? 443
+                    : 80;
+            }
+        }
+
+        return $configuration;
     }
 
     /*

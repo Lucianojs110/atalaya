@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Webhooks;
 
 use App\Http\Controllers\Controller;
 use App\Models\Device;
+use App\Models\DeviceWebhook;
 use App\Services\Events\HikvisionEventService;
 use App\Services\Webhooks\DeviceWebhookService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
@@ -22,7 +24,7 @@ class DeviceWebhookController extends Controller
 
     /*
     |--------------------------------------------------------------------------
-    | Recibir evento del dispositivo
+    | Recibir evento mediante token en la URL
     |--------------------------------------------------------------------------
     */
 
@@ -30,12 +32,6 @@ class DeviceWebhookController extends Controller
         Request $request,
         string $token
     ): JsonResponse {
-
-        /*
-        |--------------------------------------------------------------------------
-        | Identificar webhook y dispositivo
-        |--------------------------------------------------------------------------
-        */
 
         $webhook = $this->webhookService->resolve($token);
 
@@ -47,6 +43,76 @@ class DeviceWebhookController extends Controller
             ], 404);
         }
 
+        return $this->processWebhook(
+            $webhook,
+            $request
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Dahua - Recibir evento mediante subdominio
+    |--------------------------------------------------------------------------
+    */
+
+    public function notifyDahua(
+        Request $request
+    ): Response {
+
+        $webhook = $this->webhookService
+            ->resolveFromHost(
+                $request->getHost()
+            );
+
+        if (! $webhook) {
+
+            return response('Not found', 404)
+                ->header('Content-Type', 'text/plain');
+        }
+
+        if ($webhook->device?->brand !== Device::BRAND_DAHUA) {
+
+            return response('Not found', 404)
+                ->header('Content-Type', 'text/plain');
+        }
+
+        Log::info('DAHUA DEVICE IDENTIFIED', [
+            'webhook_id' => $webhook->id,
+            'device_id' => $webhook->device->id,
+            'device_name' => $webhook->device->name,
+            'ip' => $request->ip(),
+        ]);
+
+        $response = $this->processWebhook(
+            $webhook,
+            $request
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Responder en texto plano al dispositivo Dahua
+        |--------------------------------------------------------------------------
+        */
+
+        $statusCode = $response->getStatusCode();
+
+        return response(
+            $statusCode === 200 ? 'OK' : 'Error',
+            $statusCode
+        )->header('Content-Type', 'text/plain');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Procesamiento compartido de webhooks
+    |--------------------------------------------------------------------------
+    */
+
+    protected function processWebhook(
+        DeviceWebhook $webhook,
+        Request $request
+    ): JsonResponse {
+
         $device = $webhook->device;
 
         try {
@@ -57,7 +123,9 @@ class DeviceWebhookController extends Controller
             |--------------------------------------------------------------------------
             */
 
-            $webhook->markReceived($request->ip());
+            $webhook->markReceived(
+                $request->ip()
+            );
 
             Log::info('Device webhook received', [
                 'webhook_id' => $webhook->id,
@@ -128,7 +196,10 @@ class DeviceWebhookController extends Controller
                 'result' => $result,
             ]);
 
-            return response()->json($result, 200);
+            return response()->json(
+                $result,
+                200
+            );
         } catch (InvalidArgumentException $exception) {
 
             /*
@@ -205,6 +276,29 @@ class DeviceWebhookController extends Controller
 
         /*
         |--------------------------------------------------------------------------
+        | Obtener contenido JSON para diagnóstico
+        |--------------------------------------------------------------------------
+        */
+
+        $payload = null;
+
+        if ($isText && strlen($body) <= 65536) {
+
+            $decoded = json_decode(
+                $body,
+                true
+            );
+
+            if (is_array($decoded)) {
+
+                $payload = $this->sanitizeDebugData(
+                    $decoded
+                );
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
         | Registrar contenido recibido
         |--------------------------------------------------------------------------
         */
@@ -220,6 +314,12 @@ class DeviceWebhookController extends Controller
             'method' => $request->method(),
 
             'ip' => $request->ip(),
+
+            'event_code' => $payload['Code'] ?? null,
+
+            'event_action' => $payload['Action'] ?? null,
+
+            'channel_index' => $payload['Index'] ?? null,
 
             'headers' => [
                 'content_type' => $request->header('Content-Type'),
@@ -240,9 +340,7 @@ class DeviceWebhookController extends Controller
 
             'body_truncated' => strlen($body) > 65536,
 
-            'raw_body' => $isText
-                ? mb_strcut($body, 0, 65536, 'UTF-8')
-                : '[Contenido binario o multipart omitido]',
+            'payload' => $payload,
 
             'files' => $this->describeUploadedFiles(
                 $request->allFiles()
@@ -280,7 +378,9 @@ class DeviceWebhookController extends Controller
 
             if (is_array($file)) {
 
-                $result[$key] = $this->describeUploadedFiles($file);
+                $result[$key] = $this->describeUploadedFiles(
+                    $file
+                );
 
                 continue;
             }
@@ -311,6 +411,7 @@ class DeviceWebhookController extends Controller
     ): array {
 
         if ($depth >= 8) {
+
             return ['[Profundidad máxima alcanzada]'];
         }
 
@@ -319,7 +420,7 @@ class DeviceWebhookController extends Controller
         foreach (array_slice($data, 0, 100, true) as $key => $value) {
 
             if (preg_match(
-                '/password|passwd|pwd|token|secret|authorization|credential|api.?key/i',
+                '/password|passwd|pwd|token|secret|authorization|credential|api.?key|username/i',
                 (string) $key
             )) {
 
@@ -340,7 +441,10 @@ class DeviceWebhookController extends Controller
 
             if (is_string($value)) {
 
-                $result[$key] = mb_check_encoding($value, 'UTF-8')
+                $result[$key] = mb_check_encoding(
+                    $value,
+                    'UTF-8'
+                )
                     ? mb_strcut($value, 0, 8192, 'UTF-8')
                     : '[Contenido binario omitido]';
 
