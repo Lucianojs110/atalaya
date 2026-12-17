@@ -4,6 +4,7 @@ namespace App\Services\AutoRegister;
 
 use App\Models\CameraStream;
 use App\Models\Device;
+use Carbon\CarbonInterface;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -24,6 +25,10 @@ class DahuaAutoRegisterService
             ->timeout(30);
     }
 
+    // ==========================================
+    // ESTADO DEL SERVICIO
+    // ==========================================
+
     public function health(): array
     {
         return $this->client()
@@ -31,6 +36,10 @@ class DahuaAutoRegisterService
             ->throw()
             ->json();
     }
+
+    // ==========================================
+    // REGISTRAR DISPOSITIVO
+    // ==========================================
 
     public function registerDevice(Device $device): array
     {
@@ -58,6 +67,10 @@ class DahuaAutoRegisterService
             ->json();
     }
 
+    // ==========================================
+    // LISTAR DISPOSITIVOS
+    // ==========================================
+
     public function listDevices(): array
     {
         return $this->client()
@@ -66,6 +79,10 @@ class DahuaAutoRegisterService
             ->json();
     }
 
+    // ==========================================
+    // ESTADO DEL DISPOSITIVO
+    // ==========================================
+
     public function deviceStatus(Device $device): array
     {
         return $this->client()
@@ -73,6 +90,10 @@ class DahuaAutoRegisterService
             ->throw()
             ->json();
     }
+
+    // ==========================================
+    // RESOLVER PATH MEDIAMTX
+    // ==========================================
 
     public function resolvePath(CameraStream $stream): string
     {
@@ -89,6 +110,10 @@ class DahuaAutoRegisterService
             $stream->type
         );
     }
+
+    // ==========================================
+    // INICIAR STREAM
+    // ==========================================
 
     public function startStream(CameraStream $stream): array
     {
@@ -141,6 +166,10 @@ class DahuaAutoRegisterService
         return $response;
     }
 
+    // ==========================================
+    // DETENER STREAM
+    // ==========================================
+
     public function stopStream(CameraStream $stream): bool
     {
         $stream->loadMissing('camera.device');
@@ -160,6 +189,10 @@ class DahuaAutoRegisterService
             || $response->status() === 404;
     }
 
+    // ==========================================
+    // LISTAR STREAMS
+    // ==========================================
+
     public function listStreams(Device $device): array
     {
         return $this->client()
@@ -167,6 +200,197 @@ class DahuaAutoRegisterService
             ->throw()
             ->json();
     }
+
+    // ==========================================
+    // VALIDAR SOLICITUD DE GRABACION
+    // ==========================================
+
+    protected function validateRecordingRequest(
+        Device $device,
+        int $channel,
+        CarbonInterface $startTime,
+        CarbonInterface $endTime,
+        int $maxDuration
+    ): void {
+        if ($device->trashed()) {
+            throw new RuntimeException(
+                'El dispositivo fue eliminado.'
+            );
+        }
+
+        if (! $device->is_active) {
+            throw new RuntimeException(
+                'El dispositivo está desactivado.'
+            );
+        }
+
+        if ($device->brand !== 'dahua') {
+            throw new RuntimeException(
+                'El dispositivo no es Dahua.'
+            );
+        }
+
+        if (! $device->isAutoRegisterConfigured()) {
+            throw new RuntimeException(
+                'Registro activo no configurado.'
+            );
+        }
+
+        if (
+            $channel < 1 ||
+            $channel > (int) $device->channels_count
+        ) {
+            throw new RuntimeException(
+                'El canal solicitado no es válido.'
+            );
+        }
+
+        if ($endTime->lessThanOrEqualTo($startTime)) {
+            throw new RuntimeException(
+                'La fecha final debe ser posterior a la inicial.'
+            );
+        }
+
+        $duration = $endTime->getTimestamp()
+            - $startTime->getTimestamp();
+
+        if ($duration > $maxDuration) {
+            throw new RuntimeException(
+                "El intervalo máximo permitido es de {$maxDuration} segundos."
+            );
+        }
+    }
+
+    // ==========================================
+    // FORMATEAR FECHA LOCAL DEL DVR
+    // ==========================================
+
+    protected function formatRecordingTime(
+        CarbonInterface $date
+    ): string {
+        return $date->copy()
+            ->setTimezone(
+                config(
+                    'services.dahua_auto_register.timezone',
+                    'America/Argentina/Buenos_Aires'
+                )
+            )
+            ->format('Y-m-d\TH:i:s');
+    }
+
+    // ==========================================
+    // CONSULTAR GRABACIONES DEL DISCO
+    // ==========================================
+
+    public function queryRecordings(
+        Device $device,
+        int $channel,
+        CarbonInterface $startTime,
+        CarbonInterface $endTime
+    ): array {
+        $this->validateRecordingRequest(
+            $device,
+            $channel,
+            $startTime,
+            $endTime,
+            86400
+        );
+
+        $response = $this->client()
+            ->get("/devices/{$device->id}/recordings", [
+                'channel' => $channel,
+                'start_time' => $this->formatRecordingTime(
+                    $startTime
+                ),
+                'end_time' => $this->formatRecordingTime(
+                    $endTime
+                ),
+            ])
+            ->throw()
+            ->json();
+
+        if (! ($response['success'] ?? false)) {
+            throw new RuntimeException(
+                $response['detail']
+                    ?? 'No se pudieron consultar las grabaciones.'
+            );
+        }
+
+        return $response;
+    }
+
+    // ==========================================
+    // DESCARGAR GRABACION DEL DISCO EN MP4
+    // ==========================================
+
+    public function downloadRecording(
+        Device $device,
+        int $channel,
+        CarbonInterface $startTime,
+        CarbonInterface $endTime
+    ): array {
+        $this->validateRecordingRequest(
+            $device,
+            $channel,
+            $startTime,
+            $endTime,
+            600
+        );
+
+        $response = $this->client()
+            ->timeout(360)
+            ->post(
+                "/devices/{$device->id}/recordings/download",
+                [
+                    'channel' => $channel,
+                    'start_time' => $this->formatRecordingTime(
+                        $startTime
+                    ),
+                    'end_time' => $this->formatRecordingTime(
+                        $endTime
+                    ),
+                ]
+            )
+            ->throw()
+            ->json();
+
+        if (! ($response['success'] ?? false)) {
+            throw new RuntimeException(
+                $response['detail']
+                    ?? 'No se pudo descargar la grabación.'
+            );
+        }
+
+        if (($response['format'] ?? null) !== 'mp4') {
+            throw new RuntimeException(
+                'El servicio no devolvió una grabación MP4.'
+            );
+        }
+
+        if (blank($response['path'] ?? null)) {
+            throw new RuntimeException(
+                'El servicio no devolvió la ruta de la grabación.'
+            );
+        }
+
+        if ((int) ($response['size_bytes'] ?? 0) <= 0) {
+            throw new RuntimeException(
+                'La grabación descargada está vacía.'
+            );
+        }
+
+        if ((float) ($response['duration'] ?? 0) <= 0) {
+            throw new RuntimeException(
+                'La grabación no tiene una duración válida.'
+            );
+        }
+
+        return $response;
+    }
+
+    // ==========================================
+    // ELIMINAR REGISTRO DEL DISPOSITIVO
+    // ==========================================
 
     public function unregisterDevice(Device $device): bool
     {

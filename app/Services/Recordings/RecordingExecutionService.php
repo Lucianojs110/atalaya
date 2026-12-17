@@ -876,6 +876,581 @@ class RecordingExecutionService
 
     /*
     |--------------------------------------------------------------------------
+    | Recuperar grabación histórica Dahua
+    |--------------------------------------------------------------------------
+    */
+
+    public function recordDahuaHistorical(
+        CameraStream $stream,
+        string $path,
+        int $channel,
+        CarbonInterface $startedAt,
+        CarbonInterface $endedAt,
+        bool $recordAudio = false
+    ): array {
+
+        $absolutePath = null;
+        $downloadedPath = null;
+        $temporaryPath = null;
+        $thumbnailPath = null;
+        $ownsDestination = false;
+        $successful = false;
+
+        $startedProcessing = microtime(true);
+
+        try {
+
+            /*
+            |--------------------------------------------------------------------------
+            | Validar cámara y dispositivo
+            |--------------------------------------------------------------------------
+            */
+
+            $stream->refresh();
+
+            $camera = $stream->camera()->firstOrFail();
+
+            $device = $camera->device;
+
+            if (! $this->isCameraOperational($camera->id)) {
+
+                throw new RuntimeException(
+                    'La cámara está desactivada o no disponible.'
+                );
+            }
+
+            if (
+                ! $stream->is_active
+                || (int) $stream->camera_id !== (int) $camera->id
+            ) {
+
+                throw new RuntimeException(
+                    'La configuración de grabación no está disponible.'
+                );
+            }
+
+            if (
+                ! $device
+                || $device->brand !== 'dahua'
+                || ! $device->isAutoRegisterConfigured()
+            ) {
+
+                throw new RuntimeException(
+                    'El dispositivo Dahua no tiene registro activo configurado.'
+                );
+            }
+
+            if (
+                $channel < 1
+                || $channel !== (int) $camera->channel
+            ) {
+
+                throw new RuntimeException(
+                    'El canal de grabación Dahua no es válido.'
+                );
+            }
+
+            $duration = $endedAt->getTimestamp()
+                - $startedAt->getTimestamp();
+
+            if ($duration <= 0 || $duration > 600) {
+
+                throw new RuntimeException(
+                    'El intervalo histórico Dahua no es válido.'
+                );
+            }
+
+            if ($endedAt->isFuture()) {
+
+                throw new RuntimeException(
+                    'El intervalo histórico todavía no finalizó.'
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Preparar almacenamiento local
+            |--------------------------------------------------------------------------
+            */
+
+            $absolutePath = $this->storageService
+                ->prepareLocalPath($path);
+
+            if (file_exists($absolutePath)) {
+
+                throw new RuntimeException(
+                    'Ya existe un archivo para esta grabación.'
+                );
+            }
+
+            $this->validateAvailableSpace(
+                dirname($absolutePath)
+            );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Descargar desde el disco del DVR
+            |--------------------------------------------------------------------------
+            */
+
+            Log::info('Iniciando descarga histórica Dahua', [
+
+                'device_id' => $device->id,
+
+                'camera_id' => $camera->id,
+
+                'channel' => $channel,
+
+                'started_at' => $startedAt->toIso8601String(),
+
+                'ended_at' => $endedAt->toIso8601String(),
+
+                'duration_seconds' => $duration,
+
+            ]);
+
+            $result = app(
+                \App\Services\AutoRegister\DahuaAutoRegisterService::class
+            )->downloadRecording(
+
+                $device,
+
+                $channel,
+
+                $startedAt,
+
+                $endedAt
+
+            );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Validar archivo devuelto por Python
+            |--------------------------------------------------------------------------
+            */
+
+            $downloadDirectory = realpath(
+                '/opt/atalaya-dahua-sdk/storage/downloads'
+            );
+
+            $resolvedPath = realpath(
+                (string) ($result['path'] ?? '')
+            );
+
+            if (
+                $downloadDirectory === false
+                || $resolvedPath === false
+                || dirname($resolvedPath) !== $downloadDirectory
+                || ! str_starts_with(
+                    basename($resolvedPath),
+                    "dahua-{$device->id}-ch{$channel}-"
+                )
+                || strtolower(
+                    pathinfo($resolvedPath, PATHINFO_EXTENSION)
+                ) !== 'mp4'
+                || ! is_file($resolvedPath)
+                || ! is_readable($resolvedPath)
+                || filesize($resolvedPath) <= 0
+            ) {
+
+                throw new RuntimeException(
+                    'El archivo descargado desde Dahua no es válido.'
+                );
+            }
+
+            $downloadedPath = $resolvedPath;
+
+            /*
+            |--------------------------------------------------------------------------
+            | Verificar privacidad después de descargar
+            |--------------------------------------------------------------------------
+            */
+
+            if (! $this->isCameraOperational($camera->id)) {
+
+                throw new RuntimeException(
+                    'La cámara fue desactivada durante la descarga.'
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Analizar archivo original
+            |--------------------------------------------------------------------------
+            */
+
+            $originalMetadata = $this->probe(
+                $downloadedPath
+            );
+
+            $originalCodec = $originalMetadata['video_codec'];
+
+            $converted = false;
+
+            /*
+            |--------------------------------------------------------------------------
+            | Importar grabación al almacenamiento local
+            |--------------------------------------------------------------------------
+            */
+
+            $temporaryPath = $absolutePath
+                . '.'
+                . \Illuminate\Support\Str::uuid()
+                . '.tmp.mp4';
+
+            if (
+                ! $recordAudio
+                && $originalMetadata['has_audio']
+            ) {
+
+                /*
+                |--------------------------------------------------------------------------
+                | Eliminar audio sin recodificar el video
+                |--------------------------------------------------------------------------
+                */
+
+                $process = new Process([
+
+                    config(
+                        'recordings.ffmpeg_path',
+                        'ffmpeg'
+                    ),
+
+                    '-hide_banner',
+
+                    '-loglevel',
+                    'error',
+
+                    '-nostdin',
+
+                    '-n',
+
+                    '-i',
+                    $downloadedPath,
+
+                    '-map',
+                    '0:v:0',
+
+                    '-c:v',
+                    'copy',
+
+                    '-an',
+
+                    '-movflags',
+                    '+faststart',
+
+                    '-f',
+                    'mp4',
+
+                    $temporaryPath,
+
+                ]);
+
+                $process->setTimeout(120);
+
+                $process->mustRun();
+            } else {
+
+                if (! copy(
+                    $downloadedPath,
+                    $temporaryPath
+                )) {
+
+                    throw new RuntimeException(
+                        'No se pudo importar la grabación Dahua.'
+                    );
+                }
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Verificar archivo importado
+            |--------------------------------------------------------------------------
+            */
+
+            $metadata = $this->probe(
+                $temporaryPath
+            );
+
+            if (
+                ! $recordAudio
+                && $metadata['has_audio']
+            ) {
+
+                throw new RuntimeException(
+                    'No se pudo eliminar el audio de la grabación.'
+                );
+            }
+
+            if (
+                ! is_file($temporaryPath)
+                || filesize($temporaryPath) <= 0
+            ) {
+
+                throw new RuntimeException(
+                    'La grabación importada está vacía.'
+                );
+            }
+
+            if (
+                file_exists($absolutePath)
+                || ! rename(
+                    $temporaryPath,
+                    $absolutePath
+                )
+            ) {
+
+                throw new RuntimeException(
+                    'No se pudo guardar la grabación Dahua.'
+                );
+            }
+
+            $ownsDestination = true;
+
+            /*
+            |--------------------------------------------------------------------------
+            | Compatibilidad con navegadores
+            |--------------------------------------------------------------------------
+            */
+
+            if (
+                in_array(
+                    $originalCodec,
+                    ['hevc', 'h265'],
+                    true
+                )
+            ) {
+
+                $converted = $this->convertToH264(
+                    $absolutePath
+                );
+            }
+
+            $metadata = $this->probe(
+                $absolutePath
+            );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Generar miniatura
+            |--------------------------------------------------------------------------
+            */
+
+            $thumbnailPath = $this->generateThumbnail(
+
+                $path,
+
+                $metadata['duration_ms']
+
+            );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Verificación final de privacidad
+            |--------------------------------------------------------------------------
+            */
+
+            if (! $this->isCameraOperational($camera->id)) {
+
+                throw new RuntimeException(
+                    'La cámara fue desactivada durante el procesamiento.'
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Resultado final
+            |--------------------------------------------------------------------------
+            */
+
+            $elapsedSeconds = round(
+                microtime(true) - $startedProcessing,
+                2
+            );
+
+            Log::info('Grabación histórica Dahua finalizada', [
+
+                'device_id' => $device->id,
+
+                'camera_id' => $camera->id,
+
+                'channel' => $channel,
+
+                'source' => 'dvr_playback',
+
+                'path' => $path,
+
+                'requested_duration_seconds' => $duration,
+
+                'duration_ms' => $metadata['duration_ms'],
+
+                'size_bytes' => $metadata['size_bytes'],
+
+                'video_codec' => $metadata['video_codec'],
+
+                'has_audio' => $metadata['has_audio'],
+
+                'converted' => $converted,
+
+                'elapsed_seconds' => $elapsedSeconds,
+
+            ]);
+
+            $successful = true;
+
+            return [
+
+                'success' => true,
+
+                'source' => 'dvr_playback',
+
+                'disk' => $this->storageService
+                    ->localDisk(),
+
+                'path' => $path,
+
+                'thumbnail_path' => $thumbnailPath,
+
+                'started_at' => $startedAt->copy(),
+
+                'ended_at' => $endedAt->copy(),
+
+                'interrupted' => false,
+
+                'converted' => $converted,
+
+                'original_codec' => $originalCodec,
+
+                'duration_ms' =>
+                $metadata['duration_ms'],
+
+                'size_bytes' =>
+                $metadata['size_bytes'],
+
+                'video_codec' =>
+                $metadata['video_codec'],
+
+                'audio_codec' =>
+                $metadata['audio_codec'],
+
+                'width' =>
+                $metadata['width'],
+
+                'height' =>
+                $metadata['height'],
+
+                'fps' =>
+                $metadata['fps'],
+
+                'has_audio' =>
+                $metadata['has_audio'],
+
+                'elapsed_seconds' => $elapsedSeconds,
+
+                'error' => null,
+
+            ];
+        } catch (Throwable $exception) {
+
+            report($exception);
+
+            Log::error(
+                'Error recuperando grabación histórica Dahua',
+                [
+
+                    'channel' => $channel,
+
+                    'path' => $path,
+
+                    'error' => $exception->getMessage(),
+
+                ]
+            );
+
+            return [
+
+                'success' => false,
+
+                'source' => 'dvr_playback',
+
+                'disk' => $this->storageService
+                    ->localDisk(),
+
+                'path' => $path,
+
+                'thumbnail_path' => null,
+
+                'started_at' => $startedAt->copy(),
+
+                'ended_at' => $endedAt->copy(),
+
+                'interrupted' => false,
+
+                'error' => $exception->getMessage(),
+
+            ];
+        } finally {
+
+            /*
+            |--------------------------------------------------------------------------
+            | Limpiar archivos temporales
+            |--------------------------------------------------------------------------
+            */
+
+            if (
+                $temporaryPath
+                && is_file($temporaryPath)
+            ) {
+
+                @unlink($temporaryPath);
+            }
+
+            if (! $successful) {
+
+                if (
+                    $ownsDestination
+                    && $absolutePath
+                    && is_file($absolutePath)
+                ) {
+
+                    @unlink($absolutePath);
+                }
+
+                if ($thumbnailPath) {
+
+                    @unlink(
+                        $this->storageService
+                            ->absoluteLocalPath($thumbnailPath)
+                    );
+                }
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Limpiar descarga temporal del servicio Python
+            |--------------------------------------------------------------------------
+            */
+
+            if (
+                $downloadedPath
+                && is_file($downloadedPath)
+            ) {
+
+                if (! @unlink($downloadedPath)) {
+
+                    Log::warning(
+                        'No se pudo eliminar la descarga temporal Dahua',
+                        [
+                            'path' => $downloadedPath,
+                        ]
+                    );
+                }
+            }
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | Generar miniatura JPG
     |--------------------------------------------------------------------------
     */

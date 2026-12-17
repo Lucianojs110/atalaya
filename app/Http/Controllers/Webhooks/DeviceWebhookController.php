@@ -5,12 +5,12 @@ namespace App\Http\Controllers\Webhooks;
 use App\Http\Controllers\Controller;
 use App\Models\Device;
 use App\Models\DeviceWebhook;
+use App\Services\Events\DahuaEventService;
 use App\Services\Events\HikvisionEventService;
 use App\Services\Webhooks\DeviceWebhookService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Throwable;
@@ -19,7 +19,8 @@ class DeviceWebhookController extends Controller
 {
     public function __construct(
         protected DeviceWebhookService $webhookService,
-        protected HikvisionEventService $hikvisionEventService
+        protected HikvisionEventService $hikvisionEventService,
+        protected DahuaEventService $dahuaEventService
     ) {}
 
     /*
@@ -70,18 +71,14 @@ class DeviceWebhookController extends Controller
                 ->header('Content-Type', 'text/plain');
         }
 
-        if ($webhook->device?->brand !== Device::BRAND_DAHUA) {
+        if (
+            $webhook->device?->brand
+            !== Device::BRAND_DAHUA
+        ) {
 
             return response('Not found', 404)
                 ->header('Content-Type', 'text/plain');
         }
-
-        Log::info('DAHUA DEVICE IDENTIFIED', [
-            'webhook_id' => $webhook->id,
-            'device_id' => $webhook->device->id,
-            'device_name' => $webhook->device->name,
-            'ip' => $request->ip(),
-        ]);
 
         $response = $this->processWebhook(
             $webhook,
@@ -128,17 +125,34 @@ class DeviceWebhookController extends Controller
             );
 
             Log::info('Device webhook received', [
+
                 'webhook_id' => $webhook->id,
+
                 'device_id' => $device->id,
+
                 'device_name' => $device->name,
+
                 'brand' => $device->brand,
+
                 'method' => $request->method(),
+
                 'ip' => $request->ip(),
-                'content_type' => $request->header('Content-Type'),
-                'content_length' => $request->header('Content-Length'),
-                'body_size' => strlen($request->getContent()),
-                'fields' => array_keys($request->input()),
-                'files' => array_keys($request->allFiles()),
+
+                'content_type' =>
+                $request->header('Content-Type'),
+
+                'content_length' =>
+                $request->header('Content-Length'),
+
+                'body_size' =>
+                strlen($request->getContent()),
+
+                'fields' =>
+                array_keys($request->input()),
+
+                'files' =>
+                array_keys($request->allFiles()),
+
             ]);
 
             /*
@@ -156,15 +170,19 @@ class DeviceWebhookController extends Controller
                 ),
 
                 Device::BRAND_DAHUA =>
-                $this->logDahuaEvent(
+                $this->processDahuaEvent(
                     $device,
                     $request
                 ),
 
                 default => [
+
                     'success' => true,
+
                     'status' => 'ignored',
+
                     'reason' => 'unsupported_device_brand',
+
                 ],
             };
 
@@ -176,7 +194,11 @@ class DeviceWebhookController extends Controller
 
             if (in_array(
                 $result['status'] ?? null,
-                ['created', 'duplicate'],
+                [
+                    'created',
+                    'duplicate',
+                    'ended',
+                ],
                 true
             )) {
 
@@ -190,10 +212,15 @@ class DeviceWebhookController extends Controller
             */
 
             Log::info('Device webhook processed', [
+
                 'webhook_id' => $webhook->id,
+
                 'device_id' => $device->id,
+
                 'brand' => $device->brand,
+
                 'result' => $result,
+
             ]);
 
             return response()->json(
@@ -213,16 +240,25 @@ class DeviceWebhookController extends Controller
             );
 
             Log::warning('Device webhook invalid event', [
+
                 'webhook_id' => $webhook->id,
+
                 'device_id' => $device->id,
+
                 'brand' => $device->brand,
+
                 'error' => $exception->getMessage(),
+
             ]);
 
             return response()->json([
+
                 'success' => false,
+
                 'status' => 'invalid',
+
                 'message' => $exception->getMessage(),
+
             ], 422);
         } catch (Throwable $exception) {
 
@@ -236,28 +272,39 @@ class DeviceWebhookController extends Controller
                 'Error processing webhook.'
             );
 
+            report($exception);
+
             Log::error('Device webhook error', [
+
                 'webhook_id' => $webhook->id,
+
                 'device_id' => $device->id,
+
                 'brand' => $device->brand,
+
                 'exception' => get_class($exception),
+
             ]);
 
             return response()->json([
+
                 'success' => false,
+
                 'status' => 'error',
+
                 'message' => 'Internal server error.',
+
             ], 500);
         }
     }
 
     /*
     |--------------------------------------------------------------------------
-    | Dahua - Registro temporal de eventos
+    | Dahua - Procesar evento
     |--------------------------------------------------------------------------
     */
 
-    protected function logDahuaEvent(
+    protected function processDahuaEvent(
         Device $device,
         Request $request
     ): array {
@@ -268,52 +315,90 @@ class DeviceWebhookController extends Controller
             $request->header('Content-Type', '')
         );
 
-        $isText = mb_check_encoding($body, 'UTF-8')
-            && ! str_contains($body, "\0")
-            && ! str_contains($contentType, 'image/')
-            && ! str_contains($contentType, 'video/')
-            && ! str_contains($contentType, 'multipart/');
-
         /*
         |--------------------------------------------------------------------------
-        | Obtener contenido JSON para diagnóstico
+        | Ignorar archivos de imagen y video
         |--------------------------------------------------------------------------
+        |
+        | Por ahora solamente procesamos los eventos JSON.
+        | Las grabaciones se recuperan desde el disco del DVR.
+        |
         */
 
-        $payload = null;
+        if (
+            str_contains($contentType, 'image/')
+            || str_contains($contentType, 'video/')
+            || str_contains($contentType, 'multipart/')
+            || $request->allFiles() !== []
+        ) {
 
-        if ($isText && strlen($body) <= 65536) {
+            return [
 
-            $decoded = json_decode(
-                $body,
-                true
-            );
+                'success' => true,
 
-            if (is_array($decoded)) {
+                'status' => 'ignored',
 
-                $payload = $this->sanitizeDebugData(
-                    $decoded
-                );
-            }
+                'reason' => 'unsupported_media_payload',
+
+            ];
         }
 
         /*
         |--------------------------------------------------------------------------
-        | Registrar contenido recibido
+        | Validar tamaño y contenido
         |--------------------------------------------------------------------------
         */
 
-        Log::info('DAHUA WEBHOOK DEBUG', [
+        if (strlen($body) > 65536) {
+
+            throw new InvalidArgumentException(
+                'El contenido del evento Dahua supera el tamaño permitido.'
+            );
+        }
+
+        if (
+            ! mb_check_encoding($body, 'UTF-8')
+            || str_contains($body, "\0")
+        ) {
+
+            throw new InvalidArgumentException(
+                'El contenido del evento Dahua no es válido.'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Decodificar JSON
+        |--------------------------------------------------------------------------
+        */
+
+        $payload = json_decode(
+            $body,
+            true
+        );
+
+        if (
+            json_last_error() !== JSON_ERROR_NONE
+            || ! is_array($payload)
+            || array_is_list($payload)
+        ) {
+
+            throw new InvalidArgumentException(
+                'El evento Dahua no contiene un JSON válido.'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Registrar información básica del evento
+        |--------------------------------------------------------------------------
+        */
+
+        Log::info('Dahua event received', [
 
             'device_id' => $device->id,
 
             'device_name' => $device->name,
-
-            'received_at' => now()->toIso8601String(),
-
-            'method' => $request->method(),
-
-            'ip' => $request->ip(),
 
             'event_code' => $payload['Code'] ?? null,
 
@@ -321,139 +406,19 @@ class DeviceWebhookController extends Controller
 
             'channel_index' => $payload['Index'] ?? null,
 
-            'headers' => [
-                'content_type' => $request->header('Content-Type'),
-                'content_length' => $request->header('Content-Length'),
-                'user_agent' => $request->header('User-Agent'),
-                'accept' => $request->header('Accept'),
-            ],
-
-            'query' => $this->sanitizeDebugData(
-                $request->query()
-            ),
-
-            'input' => $this->sanitizeDebugData(
-                $request->input()
-            ),
-
-            'body_size' => strlen($body),
-
-            'body_truncated' => strlen($body) > 65536,
-
-            'payload' => $payload,
-
-            'files' => $this->describeUploadedFiles(
-                $request->allFiles()
-            ),
+            'received_at' => now()->toIso8601String(),
 
         ]);
 
         /*
         |--------------------------------------------------------------------------
-        | Confirmar recepción sin procesar el evento
+        | Procesar inicio o finalización del evento
         |--------------------------------------------------------------------------
         */
 
-        return [
-            'success' => true,
-            'status' => 'received',
-            'brand' => 'dahua',
-            'message' => 'Dahua webhook received.',
-        ];
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Información de archivos adjuntos
-    |--------------------------------------------------------------------------
-    */
-
-    protected function describeUploadedFiles(
-        array $files
-    ): array {
-
-        $result = [];
-
-        foreach ($files as $key => $file) {
-
-            if (is_array($file)) {
-
-                $result[$key] = $this->describeUploadedFiles(
-                    $file
-                );
-
-                continue;
-            }
-
-            if ($file instanceof UploadedFile) {
-
-                $result[$key] = [
-                    'name' => $file->getClientOriginalName(),
-                    'mime_type' => $file->getClientMimeType(),
-                    'size' => $file->getSize(),
-                    'valid' => $file->isValid(),
-                ];
-            }
-        }
-
-        return $result;
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Limitar información registrada durante el diagnóstico
-    |--------------------------------------------------------------------------
-    */
-
-    protected function sanitizeDebugData(
-        array $data,
-        int $depth = 0
-    ): array {
-
-        if ($depth >= 8) {
-
-            return ['[Profundidad máxima alcanzada]'];
-        }
-
-        $result = [];
-
-        foreach (array_slice($data, 0, 100, true) as $key => $value) {
-
-            if (preg_match(
-                '/password|passwd|pwd|token|secret|authorization|credential|api.?key|username/i',
-                (string) $key
-            )) {
-
-                $result[$key] = '[OCULTO]';
-
-                continue;
-            }
-
-            if (is_array($value)) {
-
-                $result[$key] = $this->sanitizeDebugData(
-                    $value,
-                    $depth + 1
-                );
-
-                continue;
-            }
-
-            if (is_string($value)) {
-
-                $result[$key] = mb_check_encoding(
-                    $value,
-                    'UTF-8'
-                )
-                    ? mb_strcut($value, 0, 8192, 'UTF-8')
-                    : '[Contenido binario omitido]';
-
-                continue;
-            }
-
-            $result[$key] = $value;
-        }
-
-        return $result;
+        return $this->dahuaEventService->ingest(
+            $device,
+            $payload
+        );
     }
 }

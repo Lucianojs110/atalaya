@@ -155,19 +155,23 @@ class RecordEventJob implements ShouldQueue
             $recordingSource = $metadata['recording_source']
                 ?? 'live_stream';
 
-            $historicalPlayback =
+            $ezvizPlayback =
                 $recordingSource === 'sd_playback';
+
+            $dahuaPlayback =
+                $recordingSource === 'dvr_playback';
+
+            $historicalPlayback =
+                $ezvizPlayback || $dahuaPlayback;
 
             /*
             |--------------------------------------------------------------------------
-            | Selección automática del motor
+            | Seleccionar motor de captura
             |--------------------------------------------------------------------------
             |
-            | Las capturas en vivo utilizan Recorder.
-            | El servicio de captura selecciona automáticamente
-            | HikConnect directo o MediaMTX.
-            |
-            | El playback histórico conserva su motor actual.
+            | Live stream: Atalaya Recorder.
+            | SD playback: servicio histórico EZVIZ.
+            | DVR playback: servicio SDK Dahua.
             |
             */
 
@@ -213,17 +217,8 @@ class RecordEventJob implements ShouldQueue
 
             if ($historicalPlayback) {
 
-                if ($camera->device?->brand !== 'ezviz') {
-
-                    throw new RuntimeException(
-                        'La cámara no es compatible con playback EZVIZ.'
-                    );
-                }
-
                 if (
-                    empty($playback['account_id'])
-                    || empty($playback['serial'])
-                    || empty($playback['started_at'])
+                    empty($playback['started_at'])
                     || empty($playback['ended_at'])
                 ) {
 
@@ -244,13 +239,17 @@ class RecordEventJob implements ShouldQueue
                     $playbackEndedAt->getTimestamp()
                     - $playbackStartedAt->getTimestamp();
 
+                $maximumDuration = $dahuaPlayback
+                    ? 600
+                    : 300;
+
                 if (
                     $playbackDuration <= 0
-                    || $playbackDuration > 300
+                    || $playbackDuration > $maximumDuration
                 ) {
 
                     throw new RuntimeException(
-                        'El intervalo histórico debe ser de hasta 300 segundos.'
+                        "El intervalo histórico debe ser de hasta {$maximumDuration} segundos."
                     );
                 }
 
@@ -262,8 +261,69 @@ class RecordEventJob implements ShouldQueue
                 }
 
                 $duration = $playbackDuration;
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Validar configuración EZVIZ
+            |--------------------------------------------------------------------------
+            */
+
+            if ($ezvizPlayback) {
+
+                if ($camera->device?->brand !== 'ezviz') {
+
+                    throw new RuntimeException(
+                        'La cámara no es compatible con playback EZVIZ.'
+                    );
+                }
+
+                if (
+                    empty($playback['account_id'])
+                    || empty($playback['serial'])
+                ) {
+
+                    throw new RuntimeException(
+                        'La configuración de playback EZVIZ está incompleta.'
+                    );
+                }
 
                 $recordAudio = false;
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Validar configuración Dahua
+            |--------------------------------------------------------------------------
+            */
+
+            if ($dahuaPlayback) {
+
+                $device = $camera->device;
+
+                if (
+                    ! $device
+                    || $device->brand !== 'dahua'
+                    || ! $device->isAutoRegisterConfigured()
+                ) {
+
+                    throw new RuntimeException(
+                        'El dispositivo no es compatible con playback Dahua.'
+                    );
+                }
+
+                if (
+                    (int) ($playback['device_id'] ?? 0)
+                    !== (int) $device->id
+                    || (int) ($playback['channel'] ?? 0)
+                    !== (int) $camera->channel
+                    || (int) $camera->channel < 1
+                ) {
+
+                    throw new RuntimeException(
+                        'La configuración de playback Dahua no es válida.'
+                    );
+                }
             }
 
             /*
@@ -320,9 +380,14 @@ class RecordEventJob implements ShouldQueue
 
                 'metadata' => [
 
-                    'capture_engine' => $useRecorder
-                        ? 'atalaya-recorder'
-                        : 'legacy',
+                    'capture_engine' => match (true) {
+
+                        $dahuaPlayback => 'dahua-sdk',
+
+                        $ezvizPlayback => 'legacy',
+
+                        default => 'atalaya-recorder',
+                    },
 
                     'capture_status' => $useRecorder
                         ? 'pending'
@@ -366,17 +431,15 @@ class RecordEventJob implements ShouldQueue
 
             $job->markRunning(
                 null,
-                $stream->mediamtx_path
+                $dahuaPlayback
+                    ? null
+                    : $stream->mediamtx_path
             );
 
             /*
             |--------------------------------------------------------------------------
-            | Captura asíncrona
+            | Captura asíncrona en vivo
             |--------------------------------------------------------------------------
-            |
-            | Laravel solicita la captura y libera el worker.
-            | El resultado se recibe mediante el callback existente.
-            |
             */
 
             if ($useRecorder) {
@@ -402,7 +465,7 @@ class RecordEventJob implements ShouldQueue
             |--------------------------------------------------------------------------
             */
 
-            if ($historicalPlayback) {
+            if ($ezvizPlayback) {
 
                 Log::info(
                     'Recuperando grabación histórica EZVIZ',
@@ -448,6 +511,55 @@ class RecordEventJob implements ShouldQueue
                     startedAt: $playbackStartedAt,
 
                     endedAt: $playbackEndedAt,
+
+                );
+
+                /*
+            |--------------------------------------------------------------------------
+            | Recuperar grabación histórica Dahua
+            |--------------------------------------------------------------------------
+            */
+            } elseif ($dahuaPlayback) {
+
+                Log::info(
+                    'Recuperando grabación histórica Dahua',
+                    [
+
+                        'recording_job_id' => $job->id,
+
+                        'camera_id' => $camera->id,
+
+                        'device_id' => $camera->device_id,
+
+                        'event_id' => $job->device_event_id,
+
+                        'channel' =>
+                        $playback['channel'],
+
+                        'started_at' =>
+                        $playbackStartedAt->toIso8601String(),
+
+                        'ended_at' =>
+                        $playbackEndedAt->toIso8601String(),
+
+                        'duration_seconds' => $duration,
+
+                    ]
+                );
+
+                $result = $executionService->recordDahuaHistorical(
+
+                    stream: $stream,
+
+                    path: $path,
+
+                    channel: (int) $playback['channel'],
+
+                    startedAt: $playbackStartedAt,
+
+                    endedAt: $playbackEndedAt,
+
+                    recordAudio: $recordAudio,
 
                 );
             } else {

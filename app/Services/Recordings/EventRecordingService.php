@@ -133,13 +133,63 @@ class EventRecordingService
 
             /*
             |--------------------------------------------------------------------------
+            | Identificar estrategia de grabación
+            |--------------------------------------------------------------------------
+            */
+
+            $payload = $event->payload ?? [];
+
+            $device = $camera->device;
+
+            $ezvizPlayback =
+                ! $simulation
+                && $event->source === 'ezviz'
+                && $device?->brand === 'ezviz'
+                && $event->started_at !== null
+                && ! empty($payload['account_id'])
+                && ! empty($payload['serial']);
+
+            $dahuaPlayback =
+                ! $simulation
+                && $event->source === 'dahua'
+                && $device?->brand === 'dahua'
+                && $device->isAutoRegisterConfigured();
+
+            if ($dahuaPlayback) {
+
+                if (
+                    $event->status !== DeviceEvent::STATUS_ENDED
+                    || ! $event->started_at
+                    || ! $event->ended_at
+                ) {
+                    return null;
+                }
+            }
+
+            $recordingSource = match (true) {
+
+                $dahuaPlayback => 'dvr_playback',
+
+                $ezvizPlayback => 'sd_playback',
+
+                default => 'live_stream',
+            };
+
+            /*
+            |--------------------------------------------------------------------------
             | Resolver transmisión
             |--------------------------------------------------------------------------
+            |
+            | Dahua descarga directamente desde el DVR.
+            | Conservamos la referencia al stream, pero no
+            | necesitamos una ruta MediaMTX para descargar.
+            |
             */
 
             $stream = $this->resolveStream(
                 $camera,
-                $policy
+                $policy,
+                requireMediaMtx: ! $dahuaPlayback
             );
 
             if (! $stream) {
@@ -192,22 +242,6 @@ class EventRecordingService
                 )
             );
 
-            /*
-|--------------------------------------------------------------------------
-| Estrategia de grabación histórica EZVIZ
-|--------------------------------------------------------------------------
-*/
-
-            $payload = $event->payload ?? [];
-
-            $historicalPlayback =
-                ! $simulation
-                && $event->source === 'ezviz'
-                && $camera->device?->brand === 'ezviz'
-                && $event->started_at !== null
-                && ! empty($payload['account_id'])
-                && ! empty($payload['serial']);
-
             $preEventSeconds = max(
                 0,
                 (int) ($policy?->pre_event_seconds ?? 0)
@@ -219,9 +253,17 @@ class EventRecordingService
 
             $playbackEndedAt = null;
 
+            $playback = null;
+
             $scheduledAt = now();
 
-            if ($historicalPlayback) {
+            /*
+            |--------------------------------------------------------------------------
+            | Grabación histórica EZVIZ
+            |--------------------------------------------------------------------------
+            */
+
+            if ($ezvizPlayback) {
 
                 $playbackStartedAt = $event->started_at
                     ->copy()
@@ -230,9 +272,6 @@ class EventRecordingService
                 $playbackEndedAt = $event->started_at
                     ->copy()
                     ->addSeconds($postEventSeconds);
-
-                // Esperar que la cámara termine de almacenar
-                // el fragmento solicitado en la microSD.
 
                 $availableAt = $playbackEndedAt
                     ->copy()
@@ -243,11 +282,106 @@ class EventRecordingService
                     $scheduledAt = $availableAt;
                 }
 
-                $duration = $preEventSeconds + $postEventSeconds;
-
-                // La primera versión de playback no incluye audio.
+                $duration =
+                    $preEventSeconds + $postEventSeconds;
 
                 $recordAudio = false;
+
+                $playback = [
+
+                    'account_id' =>
+                    (int) $payload['account_id'],
+
+                    'serial' =>
+                    (string) $payload['serial'],
+
+                    'channel' =>
+                    (int) ($payload['channel'] ?? 1),
+
+                    'started_at' => $playbackStartedAt
+                        ->copy()
+                        ->utc()
+                        ->toIso8601String(),
+
+                    'ended_at' => $playbackEndedAt
+                        ->copy()
+                        ->utc()
+                        ->toIso8601String(),
+
+                ];
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Grabación histórica Dahua
+            |--------------------------------------------------------------------------
+            |
+            | Descargar desde el disco del DVR:
+            |
+            | - 5 segundos antes del inicio.
+            | - Duración completa del evento.
+            | - Sin segundos posteriores.
+            | - Esperar 15 segundos antes de descargar.
+            |
+            */
+
+            if ($dahuaPlayback) {
+
+                $preEventSeconds = 5;
+
+                $postEventSeconds = 0;
+
+                $playbackStartedAt = $event->started_at
+                    ->copy()
+                    ->subSeconds($preEventSeconds);
+
+                $playbackEndedAt = $event->ended_at
+                    ->copy();
+
+                $duration =
+                    $playbackEndedAt->getTimestamp()
+                    - $playbackStartedAt->getTimestamp();
+
+                if ($duration <= 0) {
+
+                    throw new RuntimeException(
+                        'El intervalo de grabación Dahua no es válido.'
+                    );
+                }
+
+                if ($duration > 600) {
+
+                    throw new RuntimeException(
+                        'La grabación Dahua supera el máximo de 600 segundos.'
+                    );
+                }
+
+                $availableAt = $playbackEndedAt
+                    ->copy()
+                    ->addSeconds(15);
+
+                if ($availableAt->isFuture()) {
+
+                    $scheduledAt = $availableAt;
+                }
+
+                $playback = [
+
+                    'device_id' => $device->id,
+
+                    'channel' => (int) $camera->channel,
+
+                    'started_at' => $playbackStartedAt
+                        ->copy()
+                        ->utc()
+                        ->toIso8601String(),
+
+                    'ended_at' => $playbackEndedAt
+                        ->copy()
+                        ->utc()
+                        ->toIso8601String(),
+
+                ];
             }
 
             /*
@@ -319,35 +453,13 @@ class EventRecordingService
                         'r2'
                     ),
 
-                    'recording_source' => $historicalPlayback
-                        ? 'sd_playback'
-                        : 'live_stream',
+                    'recording_source' => $recordingSource,
 
                     'pre_event_seconds' => $preEventSeconds,
 
                     'post_event_seconds' => $postEventSeconds,
 
-                    'playback' => $historicalPlayback
-                        ? [
-
-                            'account_id' => (int) $payload['account_id'],
-
-                            'serial' => (string) $payload['serial'],
-
-                            'channel' => (int) ($payload['channel'] ?? 1),
-
-                            'started_at' => $playbackStartedAt
-                                ->copy()
-                                ->utc()
-                                ->toIso8601String(),
-
-                            'ended_at' => $playbackEndedAt
-                                ->copy()
-                                ->utc()
-                                ->toIso8601String(),
-
-                        ]
-                        : null,
+                    'playback' => $playback,
 
                 ],
 
@@ -390,7 +502,8 @@ class EventRecordingService
 
     protected function resolveStream(
         Camera $camera,
-        ?RecordingPolicy $policy
+        ?RecordingPolicy $policy,
+        bool $requireMediaMtx = true
     ): ?CameraStream {
 
         if ($policy?->camera_stream_id) {
@@ -398,8 +511,15 @@ class EventRecordingService
             return $camera->streams()
                 ->active()
                 ->whereKey($policy->camera_stream_id)
-                ->whereNotNull('mediamtx_path')
-                ->where('mediamtx_path', '!=', '')
+                ->when(
+                    $requireMediaMtx,
+                    function ($query) {
+
+                        $query
+                            ->whereNotNull('mediamtx_path')
+                            ->where('mediamtx_path', '!=', '');
+                    }
+                )
                 ->first();
         }
 
@@ -410,15 +530,25 @@ class EventRecordingService
             $stream
             && $stream->is_active
             && (int) $stream->camera_id === (int) $camera->id
-            && filled($stream->mediamtx_path)
+            && (
+                ! $requireMediaMtx
+                || filled($stream->mediamtx_path)
+            )
         ) {
             return $stream;
         }
 
         return $camera->streams()
             ->active()
-            ->whereNotNull('mediamtx_path')
-            ->where('mediamtx_path', '!=', '')
+            ->when(
+                $requireMediaMtx,
+                function ($query) {
+
+                    $query
+                        ->whereNotNull('mediamtx_path')
+                        ->where('mediamtx_path', '!=', '');
+                }
+            )
             ->orderByRaw(
                 "CASE WHEN type = 'main' THEN 0 ELSE 1 END"
             )

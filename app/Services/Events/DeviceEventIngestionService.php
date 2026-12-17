@@ -5,6 +5,7 @@ namespace App\Services\Events;
 use App\Jobs\Events\ProcessDeviceEventJob;
 use App\Models\Camera;
 use App\Models\DeviceEvent;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -21,14 +22,16 @@ class DeviceEventIngestionService
 
     public function ingest(
         Camera $camera,
-        array $data
+        array $data,
+        bool $dispatchProcessing = true
     ): DeviceEvent {
 
         $validated = $this->validateData($data);
 
         return DB::transaction(function () use (
             $camera,
-            $validated
+            $validated,
+            $dispatchProcessing
         ) {
 
             /*
@@ -78,9 +81,6 @@ class DeviceEventIngestionService
 
                 if ($existing) {
 
-                    // Si el evento ya existe, no generar
-                    // otra grabación ni otra notificación.
-
                     return $existing;
                 }
             }
@@ -94,13 +94,13 @@ class DeviceEventIngestionService
             $type = $validated['type'];
 
             $startedAt = isset($validated['started_at'])
-                ? \Illuminate\Support\Carbon::parse(
+                ? Carbon::parse(
                     $validated['started_at']
                 )->setTimezone(config('app.timezone'))
                 : now();
 
             $endedAt = isset($validated['ended_at'])
-                ? \Illuminate\Support\Carbon::parse(
+                ? Carbon::parse(
                     $validated['ended_at']
                 )->setTimezone(config('app.timezone'))
                 : null;
@@ -164,7 +164,10 @@ class DeviceEventIngestionService
                     'simulated' =>
                     $validated['source'] === 'simulation',
 
-                    'processing_status' => 'pending',
+                    'processing_status' =>
+                    $dispatchProcessing
+                        ? 'pending'
+                        : 'waiting_event_end',
 
                     'processing_attempts' => 0,
 
@@ -176,18 +179,17 @@ class DeviceEventIngestionService
             |--------------------------------------------------------------------------
             | Despachar procesamiento
             |--------------------------------------------------------------------------
-            |
-            | El evento debe estar guardado antes de que
-            | el worker comience a procesarlo.
-            |
             */
 
-            DB::afterCommit(function () use ($event) {
+            if ($dispatchProcessing) {
 
-                Bus::dispatch(
-                    new ProcessDeviceEventJob($event->id)
-                );
-            });
+                DB::afterCommit(function () use ($event) {
+
+                    Bus::dispatch(
+                        new ProcessDeviceEventJob($event->id)
+                    );
+                });
+            }
 
             return $event;
         });
@@ -195,12 +197,127 @@ class DeviceEventIngestionService
 
     /*
     |--------------------------------------------------------------------------
-    | Simular detección
+    | Finalizar evento activo
     |--------------------------------------------------------------------------
     |
-    | Utiliza exactamente el mismo punto de entrada
-    | que utilizarán las integraciones reales.
+    | Permite cerrar eventos cuyo inicio y finalización
+    | se reciben mediante notificaciones independientes.
     |
+    */
+
+    public function finish(
+        DeviceEvent $event,
+        \Carbon\CarbonInterface $endedAt,
+        array $payload = []
+    ): DeviceEvent {
+
+        if (! $event->exists) {
+
+            throw new RuntimeException(
+                'El evento no está registrado.'
+            );
+        }
+
+        return DB::transaction(function () use (
+            $event,
+            $endedAt,
+            $payload
+        ) {
+
+            $event = DeviceEvent::query()
+                ->whereKey($event->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            /*
+            |--------------------------------------------------------------------------
+            | Evitar finalizaciones duplicadas
+            |--------------------------------------------------------------------------
+            */
+
+            if (! $event->isActive()) {
+
+                return $event;
+            }
+
+            $endedAt = $endedAt->copy()
+                ->setTimezone(config('app.timezone'));
+
+            if ($endedAt->lt($event->started_at)) {
+
+                throw new RuntimeException(
+                    'La finalización del evento no puede ser anterior al inicio.'
+                );
+            }
+
+            $metadata = $event->metadata ?? [];
+
+            $dispatchProcessing =
+                ($metadata['processing_status'] ?? null)
+                === 'waiting_event_end';
+
+            /*
+            |--------------------------------------------------------------------------
+            | Finalizar evento
+            |--------------------------------------------------------------------------
+            */
+
+            $event->markEnded($endedAt);
+
+            if (! empty($payload)) {
+
+                $event->update([
+
+                    'payload' => array_merge(
+                        $event->payload ?? [],
+                        [
+                            'end_event' => $payload,
+                        ]
+                    ),
+
+                ]);
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Activar procesamiento pendiente
+            |--------------------------------------------------------------------------
+            */
+
+            if ($dispatchProcessing) {
+
+                $event->update([
+
+                    'metadata' => array_merge(
+                        $metadata,
+                        [
+
+                            'processing_status' => 'pending',
+
+                            'event_ended_at' =>
+                            $endedAt->toIso8601String(),
+
+                        ]
+                    ),
+
+                ]);
+
+                DB::afterCommit(function () use ($event) {
+
+                    Bus::dispatch(
+                        new ProcessDeviceEventJob($event->id)
+                    );
+                });
+            }
+
+            return $event->refresh();
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Simular detección
+    |--------------------------------------------------------------------------
     */
 
     public function simulate(
