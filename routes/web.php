@@ -1,6 +1,9 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Http\Request;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 
 use App\Livewire\Sites\Index as SitesIndex;
 use App\Livewire\Sites\Show as SitesShow;
@@ -13,11 +16,76 @@ use App\Livewire\Settings\Index as SettingsIndex;
 use App\Livewire\Customer\Dashboard as CustomerDashboard;
 use App\Livewire\Customer\Cameras as CustomerCameras;
 use App\Livewire\Customer\Events as CustomerEvents;
-
-use App\Http\Controllers\Streaming\MediaMTXController;
 use App\Livewire\Customer\Recordings as CustomerRecordings;
 
+use App\Http\Controllers\Streaming\MediaMTXController;
 use App\Http\Controllers\Customer\MediaController;
+
+/*
+|--------------------------------------------------------------------------
+| Dahua - Centro de alarmas (diagnóstico temporal)
+|--------------------------------------------------------------------------
+*/
+
+Route::post('/cgi-bin/NotifyEvent', function (Request $request) {
+
+    $body = $request->getContent();
+
+    $contentType = strtolower(
+        $request->header('Content-Type', '')
+    );
+
+    $isText = str_contains($contentType, 'json')
+        || str_contains($contentType, 'xml')
+        || str_starts_with($contentType, 'text/');
+
+    $preview = null;
+
+    if ($isText) {
+        $preview = substr($body, 0, 8192);
+
+        $preview = preg_replace(
+            '/("(?:password|passwd|token|secret|authorization|username)"\s*:\s*)"[^"]*"/i',
+            '$1"[REDACTED]"',
+            $preview
+        );
+
+        $preview = preg_replace(
+            '/(<(?:password|passwd|token|secret|authorization|username)\b[^>]*>).*?(<\/[^>]+>)/is',
+            '$1[REDACTED]$2',
+            $preview
+        );
+    }
+
+    Log::warning('DAHUA NOTIFY EVENT DEBUG', [
+        'received_at' => now()->toIso8601String(),
+        'method' => $request->method(),
+        'path' => $request->path(),
+        'ip' => $request->ip(),
+
+        'headers' => [
+            'content_type' => $request->header('Content-Type'),
+            'content_length' => $request->header('Content-Length'),
+            'user_agent' => $request->header('User-Agent'),
+            'accept' => $request->header('Accept'),
+        ],
+
+        'query_fields' => array_keys($request->query()),
+        'input_fields' => array_keys($request->input()),
+        'file_fields' => array_keys($request->allFiles()),
+
+        'body_size' => strlen($body),
+        'body_truncated' => strlen($body) > 8192,
+        'raw_body' => $preview,
+    ]);
+
+    return response('OK', 200)
+        ->header('Content-Type', 'text/plain');
+})
+    ->withoutMiddleware([ValidateCsrfToken::class])
+    ->middleware('throttle:60,1')
+    ->name('webhooks.dahua.notify');
+
 /*
 |--------------------------------------------------------------------------
 | Inicio
@@ -99,10 +167,10 @@ Route::middleware(['auth'])->group(function () {
                 ->name('recordings');
 
             /*
-        |--------------------------------------------------------------------------
-        | Archivos multimedia privados
-        |--------------------------------------------------------------------------
-        */
+            |--------------------------------------------------------------------------
+            | Archivos multimedia privados
+            |--------------------------------------------------------------------------
+            */
 
             Route::get(
                 '/events/{event}/snapshot',
@@ -132,6 +200,7 @@ Route::middleware(['auth'])->group(function () {
                 ->whereUuid('recording')
                 ->name('recordings.download');
         });
+
     /*
     |--------------------------------------------------------------------------
     | Panel profesional
