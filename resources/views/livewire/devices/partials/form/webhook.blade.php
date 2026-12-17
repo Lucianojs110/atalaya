@@ -122,16 +122,43 @@
                                    dark:bg-zinc-800" />
 
                         <flux:button type="button" size="sm" icon="clipboard" x-data="{ copied: false }"
-                            x-on:click="
-                                navigator.clipboard.writeText(@js($webhook['url']))
-                                    .then(() => {
-                                        copied = true;
-                                        setTimeout(() => copied = false, 2000);
-                                    })
-                                    .catch(() => alert('No se pudo copiar la URL.'));
-                            ">
+                            x-on:click.prevent="
+        const value = @js($webhook['url']);
 
+        try {
+            if (!navigator.clipboard || !window.isSecureContext) {
+                throw new Error('Clipboard unavailable');
+            }
+
+            await navigator.clipboard.writeText(value);
+        } catch (error) {
+            const input = document.createElement('textarea');
+            input.value = value;
+            input.style.position = 'fixed';
+            input.style.opacity = '0';
+
+            $el.closest('dialog')?.appendChild(input)
+                ?? document.body.appendChild(input);
+
+            input.select();
+
+            const success = document.execCommand('copy');
+
+            input.remove();
+
+            if (!success) {
+                alert('No se pudo copiar la URL.');
+                return;
+            }
+        }
+
+        copied = true;
+        setTimeout(() => copied = false, 2000);
+    ">
                             <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
+                        </flux:button>
+
+                        <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
 
                         </flux:button>
 
@@ -266,16 +293,42 @@
                                    dark:bg-zinc-800" />
 
                         <flux:button type="button" size="sm" icon="clipboard" x-data="{ copied: false }"
-                            x-on:click="
-                                navigator.clipboard.writeText(@js($webhook['path']))
-                                    .then(() => {
-                                        copied = true;
-                                        setTimeout(() => copied = false, 2000);
-                                    })
-                                    .catch(() => alert('No se pudo copiar la ruta.'));
-                            ">
+                            x-on:click.prevent="
+        const value = @js($webhook['url']);
 
+        try {
+            if (!navigator.clipboard || !window.isSecureContext) {
+                throw new Error('Clipboard unavailable');
+            }
+
+            await navigator.clipboard.writeText(value);
+        } catch (error) {
+            const input = document.createElement('textarea');
+            input.value = value;
+            input.style.position = 'fixed';
+            input.style.opacity = '0';
+
+            $el.closest('dialog')?.appendChild(input)
+                ?? document.body.appendChild(input);
+
+            input.select();
+
+            const success = document.execCommand('copy');
+
+            input.remove();
+
+            if (!success) {
+                alert('No se pudo copiar la URL.');
+                return;
+            }
+        }
+
+        copied = true;
+        setTimeout(() => copied = false, 2000);
+    ">
                             <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
+                        </flux:button>
+                        <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
 
                         </flux:button>
 
