@@ -100,7 +100,13 @@ class MediaMTXController extends Controller
                 $body
             );
 
-            $body = $this->customizePlayer($body);
+            $body = $this->customizePlayer(
+                $body,
+                str_starts_with(
+                    $path,
+                    'site-2-device-10-camera-'
+                )
+            );
         }
 
         /*
@@ -162,7 +168,8 @@ class MediaMTXController extends Controller
     */
 
     protected function customizePlayer(
-        string $html
+        string $html,
+        bool $correctAspectRatio = false
     ): string {
 
         $styles = <<<'HTML'
@@ -247,6 +254,66 @@ class MediaMTXController extends Controller
 </style>
 
 HTML;
+
+        /*
+        |--------------------------------------------------------------------------
+        | Corregir relación de aspecto de video anamórfico
+        |--------------------------------------------------------------------------
+        */
+
+        if ($correctAspectRatio) {
+
+            $styles .= <<<'HTML'
+
+<style>
+
+    html,
+    body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: #000000;
+    }
+
+    video {
+        position: absolute !important;
+
+        top: 50% !important;
+        left: 50% !important;
+
+        right: auto !important;
+        bottom: auto !important;
+
+        width: min(100vw, 177.7778vh) !important;
+        height: min(100vh, 56.25vw) !important;
+
+        max-width: none !important;
+        max-height: none !important;
+
+        margin: 0 !important;
+
+        transform: translate(-50%, -50%) !important;
+
+        object-fit: fill !important;
+        object-position: center !important;
+
+        aspect-ratio: 16 / 9 !important;
+
+        background: #000000;
+    }
+
+</style>
+
+HTML;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Interfaz de carga
+        |--------------------------------------------------------------------------
+        */
 
         $player = <<<'HTML'
 
