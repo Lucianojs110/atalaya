@@ -8,6 +8,7 @@ use App\Services\Events\HikvisionEventService;
 use App\Services\Webhooks\DeviceWebhookService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Throwable;
@@ -84,6 +85,12 @@ class DeviceWebhookController extends Controller
                 $this->hikvisionEventService->ingest(
                     $device,
                     $request->getContent()
+                ),
+
+                Device::BRAND_DAHUA =>
+                $this->logDahuaEvent(
+                    $device,
+                    $request
                 ),
 
                 default => [
@@ -171,5 +178,178 @@ class DeviceWebhookController extends Controller
                 'message' => 'Internal server error.',
             ], 500);
         }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Dahua - Registro temporal de eventos
+    |--------------------------------------------------------------------------
+    */
+
+    protected function logDahuaEvent(
+        Device $device,
+        Request $request
+    ): array {
+
+        $body = $request->getContent();
+
+        $contentType = strtolower(
+            $request->header('Content-Type', '')
+        );
+
+        $isText = mb_check_encoding($body, 'UTF-8')
+            && ! str_contains($body, "\0")
+            && ! str_contains($contentType, 'image/')
+            && ! str_contains($contentType, 'video/')
+            && ! str_contains($contentType, 'multipart/');
+
+        /*
+        |--------------------------------------------------------------------------
+        | Registrar contenido recibido
+        |--------------------------------------------------------------------------
+        */
+
+        Log::info('DAHUA WEBHOOK DEBUG', [
+
+            'device_id' => $device->id,
+
+            'device_name' => $device->name,
+
+            'received_at' => now()->toIso8601String(),
+
+            'method' => $request->method(),
+
+            'ip' => $request->ip(),
+
+            'headers' => [
+                'content_type' => $request->header('Content-Type'),
+                'content_length' => $request->header('Content-Length'),
+                'user_agent' => $request->header('User-Agent'),
+                'accept' => $request->header('Accept'),
+            ],
+
+            'query' => $this->sanitizeDebugData(
+                $request->query()
+            ),
+
+            'input' => $this->sanitizeDebugData(
+                $request->input()
+            ),
+
+            'body_size' => strlen($body),
+
+            'body_truncated' => strlen($body) > 65536,
+
+            'raw_body' => $isText
+                ? mb_strcut($body, 0, 65536, 'UTF-8')
+                : '[Contenido binario o multipart omitido]',
+
+            'files' => $this->describeUploadedFiles(
+                $request->allFiles()
+            ),
+
+        ]);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Confirmar recepción sin procesar el evento
+        |--------------------------------------------------------------------------
+        */
+
+        return [
+            'success' => true,
+            'status' => 'received',
+            'brand' => 'dahua',
+            'message' => 'Dahua webhook received.',
+        ];
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Información de archivos adjuntos
+    |--------------------------------------------------------------------------
+    */
+
+    protected function describeUploadedFiles(
+        array $files
+    ): array {
+
+        $result = [];
+
+        foreach ($files as $key => $file) {
+
+            if (is_array($file)) {
+
+                $result[$key] = $this->describeUploadedFiles($file);
+
+                continue;
+            }
+
+            if ($file instanceof UploadedFile) {
+
+                $result[$key] = [
+                    'name' => $file->getClientOriginalName(),
+                    'mime_type' => $file->getClientMimeType(),
+                    'size' => $file->getSize(),
+                    'valid' => $file->isValid(),
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Limitar información registrada durante el diagnóstico
+    |--------------------------------------------------------------------------
+    */
+
+    protected function sanitizeDebugData(
+        array $data,
+        int $depth = 0
+    ): array {
+
+        if ($depth >= 8) {
+            return ['[Profundidad máxima alcanzada]'];
+        }
+
+        $result = [];
+
+        foreach (array_slice($data, 0, 100, true) as $key => $value) {
+
+            if (preg_match(
+                '/password|passwd|pwd|token|secret|authorization|credential|api.?key/i',
+                (string) $key
+            )) {
+
+                $result[$key] = '[OCULTO]';
+
+                continue;
+            }
+
+            if (is_array($value)) {
+
+                $result[$key] = $this->sanitizeDebugData(
+                    $value,
+                    $depth + 1
+                );
+
+                continue;
+            }
+
+            if (is_string($value)) {
+
+                $result[$key] = mb_check_encoding($value, 'UTF-8')
+                    ? mb_strcut($value, 0, 8192, 'UTF-8')
+                    : '[Contenido binario omitido]';
+
+                continue;
+            }
+
+            $result[$key] = $value;
+        }
+
+        return $result;
     }
 }
