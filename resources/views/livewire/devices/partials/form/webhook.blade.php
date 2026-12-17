@@ -112,53 +112,52 @@
                         URL del webhook
                     </flux:text>
 
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2" x-data="{
+                        copied: false,
+                    
+                        async copy() {
+                            const input = this.$refs.field;
+                    
+                            try {
+                                if (navigator.clipboard && window.isSecureContext) {
+                                    await navigator.clipboard.writeText(input.value);
+                                } else {
+                                    throw new Error('Clipboard unavailable');
+                                }
+                            } catch (error) {
+                                input.focus();
+                                input.select();
+                                input.setSelectionRange(0, input.value.length);
+                    
+                                try {
+                                    if (!document.execCommand('copy')) {
+                                        throw new Error('Copy failed');
+                                    }
+                                } catch (fallbackError) {
+                                    alert('Seleccioná el texto y presioná Ctrl+C.');
+                                    return;
+                                }
+                            }
+                    
+                            this.copied = true;
+                    
+                            setTimeout(() => {
+                                this.copied = false;
+                            }, 2000);
+                        }
+                    }">
 
-                        <input type="text" readonly value="{{ $webhook['url'] }}"
+                        <input type="text" readonly x-ref="field" value="{{ $webhook['url'] }}"
+                            x-on:click="$el.select()"
                             class="min-w-0 flex-1 rounded-lg border
                                    border-zinc-200 bg-zinc-50 p-2.5
                                    font-mono text-xs
                                    dark:border-zinc-700
                                    dark:bg-zinc-800" />
 
-                        <flux:button type="button" size="sm" icon="clipboard" x-data="{ copied: false }"
-                            x-on:click.prevent="
-        const value = @js($webhook['url']);
+                        <flux:button type="button" size="sm" icon="clipboard" x-on:click.prevent="copy()">
 
-        try {
-            if (!navigator.clipboard || !window.isSecureContext) {
-                throw new Error('Clipboard unavailable');
-            }
-
-            await navigator.clipboard.writeText(value);
-        } catch (error) {
-            const input = document.createElement('textarea');
-            input.value = value;
-            input.style.position = 'fixed';
-            input.style.opacity = '0';
-
-            $el.closest('dialog')?.appendChild(input)
-                ?? document.body.appendChild(input);
-
-            input.select();
-
-            const success = document.execCommand('copy');
-
-            input.remove();
-
-            if (!success) {
-                alert('No se pudo copiar la URL.');
-                return;
-            }
-        }
-
-        copied = true;
-        setTimeout(() => copied = false, 2000);
-    ">
                             <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
-                        </flux:button>
-
-                        <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
 
                         </flux:button>
 
@@ -184,6 +183,15 @@
                         Ingresá a la configuración de red avanzada
                         del equipo Hikvision y buscá la opción
                         HTTP Listening o Servidor HTTP.
+                    </flux:text>
+                @elseif ($brand === 'dahua')
+                    <flux:text class="text-xs">
+                        Ingresá a la configuración de red del
+                        dispositivo Dahua y buscá la opción
+                        Centro de alarmas (Alarm Center).
+
+                        Si el equipo admite el protocolo HTTP o HTTPS,
+                        habilitalo y utilizá los siguientes datos.
                     </flux:text>
                 @endif
 
@@ -280,55 +288,61 @@
                 <div class="space-y-1">
 
                     <flux:text class="text-xs">
-                        Ruta / URL del servidor HTTP
+
+                        @if ($brand === 'dahua')
+                            Ruta de subida de imágenes
+                        @else
+                            Ruta / URL del servidor HTTP
+                        @endif
+
                     </flux:text>
 
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2" x-data="{
+                        copied: false,
+                    
+                        async copy() {
+                            const input = this.$refs.field;
+                    
+                            try {
+                                if (navigator.clipboard && window.isSecureContext) {
+                                    await navigator.clipboard.writeText(input.value);
+                                } else {
+                                    throw new Error('Clipboard unavailable');
+                                }
+                            } catch (error) {
+                                input.focus();
+                                input.select();
+                                input.setSelectionRange(0, input.value.length);
+                    
+                                try {
+                                    if (!document.execCommand('copy')) {
+                                        throw new Error('Copy failed');
+                                    }
+                                } catch (fallbackError) {
+                                    alert('Seleccioná el texto y presioná Ctrl+C.');
+                                    return;
+                                }
+                            }
+                    
+                            this.copied = true;
+                    
+                            setTimeout(() => {
+                                this.copied = false;
+                            }, 2000);
+                        }
+                    }">
 
-                        <input type="text" readonly value="{{ $webhook['path'] }}"
+                        <input type="text" readonly x-ref="field" value="{{ $webhook['path'] }}"
+                            x-on:click="$el.select()"
                             class="min-w-0 flex-1 rounded-lg border
                                    border-zinc-200 bg-zinc-50 p-2.5
                                    font-mono text-xs
                                    dark:border-zinc-700
                                    dark:bg-zinc-800" />
 
-                        <flux:button type="button" size="sm" icon="clipboard" x-data="{ copied: false }"
-                            x-on:click.prevent="
-        const value = @js($webhook['url']);
+                        <flux:button type="button" size="sm" icon="clipboard" x-on:click.prevent="copy()">
 
-        try {
-            if (!navigator.clipboard || !window.isSecureContext) {
-                throw new Error('Clipboard unavailable');
-            }
-
-            await navigator.clipboard.writeText(value);
-        } catch (error) {
-            const input = document.createElement('textarea');
-            input.value = value;
-            input.style.position = 'fixed';
-            input.style.opacity = '0';
-
-            $el.closest('dialog')?.appendChild(input)
-                ?? document.body.appendChild(input);
-
-            input.select();
-
-            const success = document.execCommand('copy');
-
-            input.remove();
-
-            if (!success) {
-                alert('No se pudo copiar la URL.');
-                return;
-            }
-        }
-
-        copied = true;
-        setTimeout(() => copied = false, 2000);
-    ">
                             <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
-                        </flux:button>
-                        <span x-text="copied ? 'Copiado' : 'Copiar'"></span>
 
                         </flux:button>
 
@@ -361,7 +375,9 @@
                                 text-center dark:bg-zinc-800">
 
                         <div class="text-xl font-semibold">
+
                             {{ number_format($webhook['received_count'], 0, ',', '.') }}
+
                         </div>
 
                         <flux:text class="text-xs">
@@ -417,7 +433,9 @@
                         </flux:text>
 
                         <span class="text-right font-medium">
+
                             {{ $webhook['status_label'] }}
+
                         </span>
 
                     </div>
@@ -429,7 +447,9 @@
                         </flux:text>
 
                         <span class="text-right font-medium">
+
                             {{ $webhook['last_received_at'] ?? 'Sin recepciones' }}
+
                         </span>
 
                     </div>
@@ -441,7 +461,9 @@
                         </flux:text>
 
                         <span class="text-right font-medium">
+
                             {{ $webhook['last_success_at'] ?? 'Sin procesar' }}
+
                         </span>
 
                     </div>
@@ -453,7 +475,9 @@
                         </flux:text>
 
                         <span class="text-right font-mono">
+
                             {{ $webhook['last_ip'] ?? '—' }}
+
                         </span>
 
                     </div>
