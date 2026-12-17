@@ -318,25 +318,45 @@ class EventRecordingService
             |
             | Descargar desde el disco del DVR:
             |
-            | - 5 segundos antes del inicio.
+            | - Segundos previos según la política.
             | - Duración completa del evento.
-            | - Sin segundos posteriores.
-            | - Esperar 15 segundos antes de descargar.
+            | - Segundos posteriores según la política.
+            | - Esperar 15 segundos después del intervalo.
             |
             */
 
             if ($dahuaPlayback) {
 
-                $preEventSeconds = 5;
+                $preEventSeconds = max(
+                    0,
+                    (int) ($policy?->pre_event_seconds ?? 0)
+                );
 
-                $postEventSeconds = 0;
+                $postEventSeconds = max(
+                    0,
+                    (int) (
+                        $policy?->post_event_seconds
+                        ?? config(
+                            'recordings.event.duration_seconds',
+                            30
+                        )
+                    )
+                );
+
+                if ($event->ended_at->lt($event->started_at)) {
+
+                    throw new RuntimeException(
+                        'La fecha final del evento Dahua es inválida.'
+                    );
+                }
 
                 $playbackStartedAt = $event->started_at
                     ->copy()
                     ->subSeconds($preEventSeconds);
 
                 $playbackEndedAt = $event->ended_at
-                    ->copy();
+                    ->copy()
+                    ->addSeconds($postEventSeconds);
 
                 $duration =
                     $playbackEndedAt->getTimestamp()
