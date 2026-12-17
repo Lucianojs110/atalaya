@@ -916,7 +916,7 @@
 
         {{-- RECEPCIÓN DE EVENTOS HTTP --}}
 
-        @if ($brand === 'hikvision')
+        @if (in_array($brand, ['hikvision', 'dahua'], true))
             <flux:separator />
 
             @include('livewire.devices.partials.form.webhook')
