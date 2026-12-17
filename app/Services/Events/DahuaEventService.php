@@ -5,6 +5,7 @@ namespace App\Services\Events;
 use App\Models\Camera;
 use App\Models\Device;
 use App\Models\DeviceEvent;
+use App\Services\Protection\CameraProtectionService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -12,7 +13,8 @@ use InvalidArgumentException;
 class DahuaEventService
 {
     public function __construct(
-        protected DeviceEventIngestionService $ingestionService
+        protected DeviceEventIngestionService $ingestionService,
+        protected CameraProtectionService $protectionService
     ) {}
 
     /*
@@ -169,6 +171,36 @@ class DahuaEventService
             return $this->result(
                 $existing,
                 'duplicate'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Verificar si el tipo de evento está habilitado
+        |--------------------------------------------------------------------------
+        |
+        | Las detecciones deshabilitadas se descartan antes de
+        | registrarse en la base de datos.
+        |
+        | Esta validación es independiente del estado general
+        | de protección, los horarios y las acciones configuradas.
+        |
+        */
+
+        if (! $this->protectionService->isEventEnabled(
+            $camera,
+            $type
+        )) {
+
+            return $this->ignored(
+                'event_type_disabled',
+                [
+                    'device_id' => $device->id,
+                    'camera_id' => $camera->id,
+                    'channel' => $data['channel'],
+                    'event_type' => $type,
+                    'code' => $data['code'],
+                ]
             );
         }
 
