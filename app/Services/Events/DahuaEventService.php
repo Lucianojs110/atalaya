@@ -2,16 +2,22 @@
 
 namespace App\Services\Events;
 
+use App\Jobs\Events\ProcessDeviceEventJob;
 use App\Models\Camera;
 use App\Models\Device;
 use App\Models\DeviceEvent;
 use App\Services\Protection\CameraProtectionService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 class DahuaEventService
 {
+    private const GROUP_GAP_SECONDS = 60;
+
+    private const GROUP_MAX_SECONDS = 300;
+
     public function __construct(
         protected DeviceEventIngestionService $ingestionService,
         protected CameraProtectionService $protectionService
@@ -42,17 +48,12 @@ class DahuaEventService
 
         $data = $this->normalizePayload($payload);
 
-        $type = $this->resolveEventType(
-            $data['code']
-        );
+        $type = $this->resolveEventType($data['code']);
 
         if (! $type) {
-
             return $this->ignored(
                 'unsupported_event_type',
-                [
-                    'code' => $data['code'],
-                ]
+                ['code' => $data['code']]
             );
         }
 
@@ -61,20 +62,11 @@ class DahuaEventService
             ['start', 'stop'],
             true
         )) {
-
             return $this->ignored(
                 'unsupported_event_action',
-                [
-                    'action' => $data['action'],
-                ]
+                ['action' => $data['action']]
             );
         }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Identificar cámara
-        |--------------------------------------------------------------------------
-        */
 
         return DB::transaction(function () use (
             $device,
@@ -87,10 +79,8 @@ class DahuaEventService
                 ->where('channel', $data['channel'])
                 ->active()
                 ->whereHas('device', function ($query) {
-
                     $query->where('is_active', true)
                         ->whereHas('site', function ($query) {
-
                             $query->where('is_active', true);
                         });
                 })
@@ -98,7 +88,6 @@ class DahuaEventService
                 ->first();
 
             if (! $camera) {
-
                 return $this->ignored(
                     'camera_not_found',
                     [
@@ -111,12 +100,6 @@ class DahuaEventService
             $occurredAt = $this->resolveEventDate(
                 $data['real_utc']
             );
-
-            /*
-            |--------------------------------------------------------------------------
-            | Procesar acción
-            |--------------------------------------------------------------------------
-            */
 
             return match ($data['action']) {
 
@@ -153,12 +136,6 @@ class DahuaEventService
         Carbon $occurredAt
     ): array {
 
-        /*
-        |--------------------------------------------------------------------------
-        | Evitar eventos activos duplicados
-        |--------------------------------------------------------------------------
-        */
-
         $existing = $this->findActiveEvent(
             $device,
             $camera,
@@ -167,31 +144,16 @@ class DahuaEventService
         );
 
         if ($existing) {
-
             return $this->result(
                 $existing,
                 'duplicate'
             );
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Verificar si el tipo de evento está habilitado
-        |--------------------------------------------------------------------------
-        |
-        | Las detecciones deshabilitadas se descartan antes de
-        | registrarse en la base de datos.
-        |
-        | Esta validación es independiente del estado general
-        | de protección, los horarios y las acciones configuradas.
-        |
-        */
-
         if (! $this->protectionService->isEventEnabled(
             $camera,
             $type
         )) {
-
             return $this->ignored(
                 'event_type_disabled',
                 [
@@ -204,12 +166,6 @@ class DahuaEventService
             );
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Generar identificador externo
-        |--------------------------------------------------------------------------
-        */
-
         $externalId = $this->resolveExternalId(
             $device,
             $camera,
@@ -217,16 +173,133 @@ class DahuaEventService
             $occurredAt
         );
 
+        $groupingEnabled = $device->isAutoRegisterConfigured();
+
         /*
         |--------------------------------------------------------------------------
-        | Registrar sin iniciar grabación
+        | Buscar detección duplicada
+        |--------------------------------------------------------------------------
+        */
+
+        $duplicate = DeviceEvent::query()
+            ->where('device_id', $device->id)
+            ->where('camera_id', $camera->id)
+            ->where('source', 'dahua')
+            ->where('external_event_id', $externalId)
+            ->first();
+
+        if ($duplicate) {
+            return $this->result(
+                $duplicate,
+                'duplicate'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Buscar grupo pendiente
+        |--------------------------------------------------------------------------
+        */
+
+        if ($groupingEnabled) {
+
+            $group = $this->findPendingGroup(
+                $device,
+                $camera,
+                $type,
+                $data['code']
+            );
+
+            if ($group) {
+
+                $metadata = $group->metadata ?? [];
+
+                $grouping = $metadata['grouping'] ?? [];
+
+                $detections = $grouping['detections'] ?? [];
+
+                foreach ($detections as $detection) {
+
+                    if (
+                        ($detection['external_event_id'] ?? null)
+                        === $externalId
+                    ) {
+                        return $this->result(
+                            $group,
+                            'duplicate'
+                        );
+                    }
+                }
+
+                $lastEnd = $group->ended_at;
+
+                $deadline = Carbon::parse(
+                    $grouping['deadline_at']
+                );
+
+                $maximumEnd = $group->started_at
+                    ->copy()
+                    ->addSeconds(self::GROUP_MAX_SECONDS);
+
+                if (
+                    $lastEnd
+                    && now()->lt($deadline)
+                    && now()->lt(
+                        Carbon::parse($grouping['maximum_deadline_at'])
+                    )
+                    && $occurredAt->gte($lastEnd)
+                    && $occurredAt->lte(
+                        $lastEnd->copy()->addSeconds(
+                            self::GROUP_GAP_SECONDS
+                        )
+                    )
+                    && $occurredAt->lt($maximumEnd)
+                ) {
+
+                    $detections[] = [
+                        'external_event_id' => $externalId,
+                        'started_at' => $occurredAt->toIso8601String(),
+                        'ended_at' => null,
+                        'start_payload' => $data,
+                        'stop_payload' => null,
+                    ];
+
+                    $grouping['detections'] = $detections;
+
+                    $grouping['count'] = count($detections);
+
+                    $grouping['last_started_at'] =
+                        $occurredAt->toIso8601String();
+
+                    $grouping['deadline_at'] = null;
+
+                    $grouping['state'] = 'detecting';
+
+                    $metadata['grouping'] = $grouping;
+
+                    $group->update([
+                        'status' => DeviceEvent::STATUS_ACTIVE,
+                        'ended_at' => null,
+                        'metadata' => $metadata,
+                    ]);
+
+                    return $this->result(
+                        $group->refresh(),
+                        'grouped'
+                    );
+                }
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Crear evento nuevo
         |--------------------------------------------------------------------------
         */
 
         $event = $this->ingestionService->ingest(
             $camera,
             [
-
                 'type' => $type,
 
                 'source' => 'dahua',
@@ -242,30 +315,96 @@ class DahuaEventService
                 'ended_at' => null,
 
                 'payload' => [
-
                     ...$data,
-
                     'provider' => 'dahua',
-
                     'transport' => 'http_webhook',
-
                 ],
             ],
-
             dispatchProcessing: false
         );
 
+        if (! $event->wasRecentlyCreated) {
+            return $this->result(
+                $event,
+                'duplicate'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Inicializar agrupación
+        |--------------------------------------------------------------------------
+        */
+
+        if ($groupingEnabled) {
+
+            $metadata = $event->metadata ?? [];
+
+            $metadata['processing_status'] =
+                'waiting_group_end';
+
+            $metadata['grouping'] = [
+
+                'enabled' => true,
+
+                'state' => 'detecting',
+
+                'count' => 1,
+
+                'gap_seconds' => self::GROUP_GAP_SECONDS,
+
+                'max_seconds' => self::GROUP_MAX_SECONDS,
+
+                'last_started_at' =>
+                $occurredAt->toIso8601String(),
+
+                'last_ended_at' => null,
+
+                'deadline_at' => null,
+
+                'maximum_deadline_at' => now()
+                    ->addSeconds(self::GROUP_MAX_SECONDS)
+                    ->toIso8601String(),
+
+                'detections' => [
+                    [
+                        'external_event_id' => $externalId,
+                        'started_at' => $occurredAt->toIso8601String(),
+                        'ended_at' => null,
+                        'start_payload' => $data,
+                        'stop_payload' => null,
+                    ],
+                ],
+            ];
+
+            $event->update([
+                'metadata' => $metadata,
+            ]);
+
+            /*
+            | Programar una comprobación de seguridad
+            | para eventos que nunca reciben Stop.
+            */
+
+            // Procesar inmediatamente la notificación inicial.
+            $this->scheduleProcessing($event, 0);
+
+            // Garantizar el cierre aunque nunca llegue un Stop.
+            $this->scheduleProcessing(
+                $event,
+                self::GROUP_MAX_SECONDS
+            );
+        }
+
         return $this->result(
-            $event,
-            $event->wasRecentlyCreated
-                ? 'created'
-                : 'duplicate'
+            $event->refresh(),
+            'created'
         );
     }
 
     /*
     |--------------------------------------------------------------------------
-    | Finalizar evento
+    | Finalizar detección
     |--------------------------------------------------------------------------
     */
 
@@ -297,32 +436,193 @@ class DahuaEventService
             );
         }
 
-        if ($occurredAt->lt($event->started_at)) {
+        $metadata = $event->metadata ?? [];
+
+        $grouping = $metadata['grouping'] ?? [];
+
+        $lastStartedAt = isset(
+            $grouping['last_started_at']
+        )
+            ? Carbon::parse($grouping['last_started_at'])
+            : $event->started_at;
+
+        if ($occurredAt->lt($lastStartedAt)) {
 
             return $this->ignored(
                 'invalid_event_end',
-                [
-                    'event_id' => $event->id,
-                ]
+                ['event_id' => $event->id]
             );
         }
 
         /*
         |--------------------------------------------------------------------------
-        | Finalizar y despachar procesamiento central
+        | Evento tradicional sin agrupación
         |--------------------------------------------------------------------------
         */
 
-        $event = $this->ingestionService->finish(
+        if (! ($grouping['enabled'] ?? false)) {
+
+            $event = $this->ingestionService->finish(
+                $event,
+                $occurredAt,
+                $data
+            );
+
+            return $this->result(
+                $event,
+                'ended'
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Finalizar última detección del grupo
+        |--------------------------------------------------------------------------
+        */
+        $maximumEnd = $event->started_at
+            ->copy()
+            ->addSeconds(self::GROUP_MAX_SECONDS);
+
+        if ($occurredAt->gt($maximumEnd)) {
+            $occurredAt = $maximumEnd;
+        }
+        $detections = $grouping['detections'] ?? [];
+
+        $lastIndex = array_key_last($detections);
+
+        if ($lastIndex !== null) {
+
+            $detections[$lastIndex]['ended_at'] =
+                $occurredAt->toIso8601String();
+
+            $detections[$lastIndex]['stop_payload'] =
+                $data;
+        }
+
+        $grouping['detections'] = $detections;
+
+        $grouping['count'] = count($detections);
+
+        $grouping['state'] = 'waiting';
+
+        $grouping['last_ended_at'] =
+            $occurredAt->toIso8601String();
+
+        $grouping['deadline_at'] = now()
+            ->addSeconds(self::GROUP_GAP_SECONDS)
+            ->toIso8601String();
+
+        $metadata['grouping'] = $grouping;
+
+        $metadata['processing_status'] =
+            'waiting_group_end';
+
+        /*
+        |--------------------------------------------------------------------------
+        | Cerrar detección, pero mantener grupo pendiente
+        |--------------------------------------------------------------------------
+        */
+
+        $event->update([
+
+            'status' => DeviceEvent::STATUS_ENDED,
+
+            'ended_at' => $occurredAt,
+
+            'metadata' => $metadata,
+
+            'payload' => array_merge(
+                $event->payload ?? [],
+                ['end_event' => $data]
+            ),
+        ]);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Programar procesamiento
+        |--------------------------------------------------------------------------
+        */
+
+        $this->scheduleProcessing(
             $event,
-            $occurredAt,
-            $data
+            self::GROUP_GAP_SECONDS
         );
 
         return $this->result(
-            $event,
+            $event->refresh(),
             'ended'
         );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Buscar grupo pendiente
+    |--------------------------------------------------------------------------
+    */
+
+    protected function findPendingGroup(
+        Device $device,
+        Camera $camera,
+        string $type,
+        string $code
+    ): ?DeviceEvent {
+
+        return DeviceEvent::query()
+
+            ->where('device_id', $device->id)
+
+            ->where('camera_id', $camera->id)
+
+            ->where('source', 'dahua')
+
+            ->where('type', $type)
+
+            ->where('payload->code', $code)
+
+            ->where(
+                'metadata->processing_status',
+                'waiting_group_end'
+            )
+
+            ->where(
+                'metadata->grouping->state',
+                'waiting'
+            )
+
+            ->ended()
+
+            ->latest('started_at')
+
+            ->lockForUpdate()
+
+            ->first();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Programar procesamiento del grupo
+    |--------------------------------------------------------------------------
+    */
+
+    protected function scheduleProcessing(
+        DeviceEvent $event,
+        int $seconds
+    ): void {
+
+        $eventId = $event->id;
+
+        $scheduledAt = now()->addSeconds($seconds);
+
+        DB::afterCommit(function () use (
+            $eventId,
+            $scheduledAt
+        ) {
+
+            Bus::dispatch(
+                (new ProcessDeviceEventJob($eventId))
+                    ->delay($scheduledAt)
+            );
+        });
     }
 
     /*
@@ -406,7 +706,6 @@ class DahuaEventService
         $eventData = $payload['Data'] ?? [];
 
         if (! is_array($eventData)) {
-
             $eventData = [];
         }
 
@@ -418,7 +717,6 @@ class DahuaEventService
 
             'channel_index' => (int) $index,
 
-            // Dahua utiliza índices desde cero.
             'channel' => (int) $index + 1,
 
             'real_utc' => $eventData['RealUTC'] ?? null,
@@ -426,7 +724,6 @@ class DahuaEventService
             'data' => $eventData,
 
             'raw' => $payload,
-
         ];
     }
 
@@ -478,13 +775,6 @@ class DahuaEventService
             );
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Algunos eventos Stop llegan con Data null.
-        | Utilizamos la fecha de recepción como alternativa.
-        |--------------------------------------------------------------------------
-        */
-
         return now();
     }
 
@@ -504,15 +794,10 @@ class DahuaEventService
         return 'dahua-' . hash(
             'sha256',
             implode('|', [
-
                 $device->id,
-
                 $camera->id,
-
                 $data['code'],
-
                 $occurredAt->getTimestamp(),
-
             ])
         );
     }
@@ -527,6 +812,8 @@ class DahuaEventService
         DeviceEvent $event,
         string $status
     ): array {
+
+        $grouping = $event->metadata['grouping'] ?? [];
 
         return [
 
@@ -553,6 +840,14 @@ class DahuaEventService
             'duration_seconds' =>
             $event->duration_seconds,
 
+            'grouping_enabled' =>
+            $grouping['enabled'] ?? false,
+
+            'grouping_state' =>
+            $grouping['state'] ?? null,
+
+            'detections_count' =>
+            $grouping['count'] ?? 1,
         ];
     }
 
@@ -568,15 +863,10 @@ class DahuaEventService
     ): array {
 
         return [
-
             'success' => true,
-
             'status' => 'ignored',
-
             'reason' => $reason,
-
             ...$data,
-
         ];
     }
 }

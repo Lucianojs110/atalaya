@@ -15,6 +15,7 @@ use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Carbon;
 use Throwable;
 
 class ProcessDeviceEventJob implements ShouldQueue
@@ -89,6 +90,19 @@ class ProcessDeviceEventJob implements ShouldQueue
         if (! $event) {
             return;
         }
+
+        if (! $this->prepareEventGroup()) {
+
+            $this->processGroupNotification(
+                $eventProcessor,
+                $notificationService,
+                $activationService
+            );
+
+            return;
+        }
+
+        $event->refresh();
 
         $metadata = $event->metadata ?? [];
 
@@ -234,8 +248,8 @@ class ProcessDeviceEventJob implements ShouldQueue
             */
 
             if (
-                $actions['notification']['status']
-                !== 'created'
+                $actions['notification']['status'] !== 'created'
+                && ! ($event->metadata['group_notification_processed'] ?? false)
             ) {
 
                 if ($simulation) {
@@ -398,6 +412,219 @@ class ProcessDeviceEventJob implements ShouldQueue
         }
     }
 
+    /*
+|--------------------------------------------------------------------------
+| Notificación inicial del grupo
+|--------------------------------------------------------------------------
+*/
+
+    protected function processGroupNotification(
+        ProtectionEventProcessor $eventProcessor,
+        ProtectionNotificationService $notificationService,
+        CameraActivationService $activationService
+    ): void {
+
+        $event = DeviceEvent::query()
+            ->with('camera.device.site')
+            ->find($this->eventId);
+
+        if (! $event) {
+            return;
+        }
+
+        $metadata = $event->metadata ?? [];
+
+        $grouping = $metadata['grouping'] ?? [];
+
+        if (! ($grouping['enabled'] ?? false)) {
+            return;
+        }
+
+        if ($metadata['group_notification_processed'] ?? false) {
+            return;
+        }
+
+        $camera = $event->camera;
+
+        if (
+            ! $camera
+            || ! $activationService->isOperational($camera)
+            || (int) $camera->device_id !== (int) $event->device_id
+        ) {
+            return;
+        }
+
+        $evaluation = $eventProcessor->evaluate($event);
+
+        $notification = $this->processNotifications(
+            $event,
+            $evaluation,
+            $notificationService
+        );
+
+        $event->refresh();
+
+        $actions = $event->metadata['processing_actions'] ?? [];
+
+        $actions['notification'] = $notification;
+
+        $this->updateMetadata([
+
+            'group_notification_processed' => true,
+
+            'group_notification_processed_at' =>
+            now()->toIso8601String(),
+
+            'processing_actions' => $actions,
+        ]);
+
+        Log::info('Notificación inicial del grupo Dahua procesada', [
+            'event_id' => $event->id,
+            'camera_id' => $event->camera_id,
+            'notification' => $notification,
+        ]);
+    }
+    /*
+|--------------------------------------------------------------------------
+| Comprobar y finalizar grupo de detecciones
+|--------------------------------------------------------------------------
+*/
+
+    protected function prepareEventGroup(): bool
+    {
+        return DB::transaction(function () {
+
+            $event = DeviceEvent::query()
+                ->whereKey($this->eventId)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $event) {
+                return false;
+            }
+
+            $metadata = $event->metadata ?? [];
+
+            $grouping = $metadata['grouping'] ?? [];
+
+            /*
+        | Los eventos tradicionales continúan
+        | funcionando exactamente igual.
+        */
+
+            if (! ($grouping['enabled'] ?? false)) {
+                return true;
+            }
+
+            if (($grouping['state'] ?? null) === 'closed') {
+                return true;
+            }
+
+            $maximumDeadline = Carbon::parse(
+                $grouping['maximum_deadline_at']
+            );
+
+            $maximumReached = now()->gte(
+                $maximumDeadline
+            );
+
+            $deadline = ! empty($grouping['deadline_at'])
+                ? Carbon::parse($grouping['deadline_at'])
+                : null;
+
+            /*
+        | Si continúa detectando actividad,
+        | esperamos el próximo Stop o el límite máximo.
+        */
+
+            if (! $maximumReached) {
+
+                if ($event->isActive()) {
+                    return false;
+                }
+
+                if (! $deadline || now()->lt($deadline)) {
+                    return false;
+                }
+            }
+
+            /*
+        | Cerrar un evento que nunca recibió Stop.
+        */
+
+            if ($event->isActive()) {
+
+                $endedAt = $event->started_at
+                    ->copy()
+                    ->addSeconds(
+                        (int) ($grouping['max_seconds'] ?? 300)
+                    );
+
+                if ($endedAt->isFuture()) {
+                    $endedAt = now();
+                }
+
+                if ($endedAt->lt($event->started_at)) {
+                    $endedAt = $event->started_at->copy();
+                }
+
+                $detections = $grouping['detections'] ?? [];
+
+                $lastIndex = array_key_last($detections);
+
+                if ($lastIndex !== null) {
+
+                    $detections[$lastIndex]['ended_at'] =
+                        $endedAt->toIso8601String();
+
+                    $detections[$lastIndex]['forced_end'] = true;
+                }
+
+                $grouping['detections'] = $detections;
+
+                $grouping['last_ended_at'] =
+                    $endedAt->toIso8601String();
+
+                $event->markEnded($endedAt);
+            }
+
+            /*
+        | Finalizar definitivamente el grupo.
+        */
+
+            $grouping['state'] = 'closed';
+
+            $grouping['closed_at'] =
+                now()->toIso8601String();
+
+            $grouping['close_reason'] = $maximumReached
+                ? 'maximum_duration'
+                : 'inactivity';
+
+            $grouping['deadline_at'] = null;
+
+            $metadata['grouping'] = $grouping;
+
+            $metadata['processing_status'] = 'pending';
+
+            $event->update([
+                'metadata' => $metadata,
+            ]);
+
+            Log::info('Grupo de eventos Dahua finalizado', [
+                'event_id' => $event->id,
+                'camera_id' => $event->camera_id,
+                'type' => $event->type,
+                'detections_count' => $grouping['count'] ?? 1,
+                'started_at' => $event->started_at,
+                'ended_at' => $event->ended_at,
+                'duration_seconds' => $event->duration_seconds,
+                'close_reason' => $grouping['close_reason'],
+            ]);
+
+            return true;
+        });
+    }
     /*
     |--------------------------------------------------------------------------
     | Procesar grabación
