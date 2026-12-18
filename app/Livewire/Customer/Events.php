@@ -34,6 +34,14 @@ class Events extends Component
 
     public string $dateTo = '';
 
+    public string $timeFrom = '';
+
+    public string $timeTo = '';
+
+    public string $acknowledgement = '';
+
+    public string $sortDirection = 'desc';
+
     #[Locked]
     public ?int $selectedEventId = null;
 
@@ -54,9 +62,7 @@ class Events extends Component
         $this->siteId = $this->availableSites()
             ->value('id');
 
-        $this->dateFrom = now()->toDateString();
-
-        $this->dateTo = now()->toDateString();
+        $this->resetDates();
     }
 
     /*
@@ -130,6 +136,28 @@ class Events extends Component
 
     /*
     |--------------------------------------------------------------------------
+    | Zona horaria
+    |--------------------------------------------------------------------------
+    */
+
+    protected function timezone(): string
+    {
+        return $this->currentSite()?->timezone
+            ?: config('app.timezone', 'UTC');
+    }
+
+    protected function resetDates(): void
+    {
+        $today = now($this->timezone())
+            ->toDateString();
+
+        $this->dateFrom = $today;
+
+        $this->dateTo = $today;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | Cambios de filtros
     |--------------------------------------------------------------------------
     */
@@ -139,6 +167,12 @@ class Events extends Component
         $this->cameraId = null;
 
         $this->closeEvent();
+
+        $this->clearMessages();
+
+        $this->resetDates();
+
+        $this->resetValidation();
 
         $this->resetPage();
     }
@@ -160,6 +194,8 @@ class Events extends Component
 
     public function updatedPeriod(): void
     {
+        $this->resetValidation();
+
         $this->resetPage();
     }
 
@@ -170,10 +206,38 @@ class Events extends Component
 
     public function updatedDateFrom(): void
     {
+        $this->resetValidation();
+
         $this->resetPage();
     }
 
     public function updatedDateTo(): void
+    {
+        $this->resetValidation();
+
+        $this->resetPage();
+    }
+
+    public function updatedTimeFrom(): void
+    {
+        $this->resetValidation();
+
+        $this->resetPage();
+    }
+
+    public function updatedTimeTo(): void
+    {
+        $this->resetValidation();
+
+        $this->resetPage();
+    }
+
+    public function updatedAcknowledgement(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedSortDirection(): void
     {
         $this->resetPage();
     }
@@ -196,13 +260,213 @@ class Events extends Component
 
         $this->period = 'today';
 
-        $this->dateFrom = now()->toDateString();
+        $this->timeFrom = '';
 
-        $this->dateTo = now()->toDateString();
+        $this->timeTo = '';
+
+        $this->acknowledgement = '';
+
+        $this->sortDirection = 'desc';
+
+        $this->resetDates();
 
         $this->resetValidation();
 
         $this->resetPage();
+    }
+
+    public function clearTimeFilter(): void
+    {
+        $this->timeFrom = '';
+
+        $this->timeTo = '';
+
+        $this->resetValidation();
+
+        $this->resetPage();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Filtros rápidos desde estadísticas
+    |--------------------------------------------------------------------------
+    */
+
+    public function filterByStatistic(string $filter): void
+    {
+        if (! in_array($filter, [
+            'today',
+            'unacknowledged',
+            'critical',
+            'persons',
+        ], true)) {
+            return;
+        }
+
+        $this->clearFilters();
+
+        switch ($filter) {
+
+            case 'today':
+
+                $this->period = 'today';
+
+                break;
+
+            case 'unacknowledged':
+
+                $this->period = 'all';
+
+                $this->acknowledgement = 'unacknowledged';
+
+                break;
+
+            case 'critical':
+
+                $this->period = 'today';
+
+                $this->severity = DeviceEvent::SEVERITY_CRITICAL;
+
+                break;
+
+            case 'persons':
+
+                $this->period = 'today';
+
+                $this->eventType = DeviceEvent::TYPE_PERSON;
+
+                break;
+        }
+
+        $this->resetPage();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cantidad de filtros activos
+    |--------------------------------------------------------------------------
+    */
+
+    protected function activeFiltersCount(): int
+    {
+        $count = 0;
+
+        if ($this->cameraId) {
+            $count++;
+        }
+
+        if ($this->eventType !== '') {
+            $count++;
+        }
+
+        if ($this->severity !== '') {
+            $count++;
+        }
+
+        if ($this->period !== 'today') {
+            $count++;
+        }
+
+        if ($this->timeFrom !== '' || $this->timeTo !== '') {
+            $count++;
+        }
+
+        if (trim($this->search) !== '') {
+            $count++;
+        }
+
+        if ($this->acknowledgement !== '') {
+            $count++;
+        }
+
+        if ($this->sortDirection === 'asc') {
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Resumen de filtros
+    |--------------------------------------------------------------------------
+    */
+
+    protected function filtersSummary(): string
+    {
+        $parts = [];
+
+        $parts[] = match ($this->period) {
+            'today' => 'Hoy',
+            'yesterday' => 'Ayer',
+            'week' => 'Últimos 7 días',
+            'month' => 'Últimos 30 días',
+            'custom' => 'Fechas personalizadas',
+            'all' => 'Todas las fechas',
+            default => 'Período',
+        };
+
+        if ($this->cameraId) {
+
+            $camera = $this->availableCameras()
+                ->find($this->cameraId);
+
+            if ($camera) {
+                $parts[] = $camera->name;
+            }
+        } else {
+
+            $parts[] = 'Todas las cámaras';
+        }
+
+        if ($this->eventType !== '') {
+
+            $types = $this->availableEventTypes();
+
+            if (isset($types[$this->eventType])) {
+                $parts[] = $types[$this->eventType];
+            }
+        }
+
+        if ($this->severity !== '') {
+
+            $parts[] = match ($this->severity) {
+                'info' => 'Informativo',
+                'low' => 'Baja',
+                'medium' => 'Media',
+                'warning' => 'Advertencia',
+                'high' => 'Alta',
+                'critical' => 'Crítica',
+                default => ucfirst($this->severity),
+            };
+        }
+
+        if ($this->timeFrom !== '' || $this->timeTo !== '') {
+
+            $from = $this->timeFrom ?: '00:00';
+
+            $to = $this->timeTo ?: '23:59';
+
+            $parts[] = "{$from} - {$to}";
+        }
+
+        if ($this->acknowledgement === 'acknowledged') {
+            $parts[] = 'Revisados';
+        }
+
+        if ($this->acknowledgement === 'unacknowledged') {
+            $parts[] = 'Sin revisar';
+        }
+
+        if (trim($this->search) !== '') {
+            $parts[] = 'Búsqueda activa';
+        }
+
+        if ($this->sortDirection === 'asc') {
+            $parts[] = 'Más antiguos primero';
+        }
+
+        return implode(' · ', $parts);
     }
 
     /*
@@ -234,18 +498,6 @@ class Events extends Component
                 $query->where('site_id', $site->id);
             }
         );
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Zona horaria
-    |--------------------------------------------------------------------------
-    */
-
-    protected function timezone(): string
-    {
-        return $this->currentSite()?->timezone
-            ?: config('app.timezone', 'UTC');
     }
 
     /*
@@ -324,6 +576,7 @@ class Events extends Component
                             'required',
                             'date_format:Y-m-d',
                         ],
+
                         'dateTo' => [
                             'required',
                             'date_format:Y-m-d',
@@ -385,6 +638,142 @@ class Events extends Component
 
     /*
     |--------------------------------------------------------------------------
+    | Aplicar filtro horario
+    |--------------------------------------------------------------------------
+    |
+    | Filtra por la hora de inicio del evento.
+    | Respeta la zona horaria de la instalación.
+    | Permite rangos que atraviesan la medianoche.
+    |
+    */
+
+    protected function applyTimeFilter(
+        Builder $query
+    ): Builder {
+        if ($this->timeFrom === '' && $this->timeTo === '') {
+            return $query;
+        }
+
+        $validator = validator(
+            [
+                'timeFrom' => $this->timeFrom ?: null,
+                'timeTo' => $this->timeTo ?: null,
+            ],
+            [
+                'timeFrom' => [
+                    'nullable',
+                    'date_format:H:i',
+                ],
+
+                'timeTo' => [
+                    'nullable',
+                    'date_format:H:i',
+                ],
+            ]
+        );
+
+        if ($validator->fails()) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $timezone = $this->timezone();
+
+        $databaseTimezone = config(
+            'app.timezone',
+            'UTC'
+        );
+
+        $column = $query->getModel()
+            ->qualifyColumn('started_at');
+
+        $bounds = (clone $query)
+            ->reorder()
+            ->select([])
+            ->selectRaw(
+                "MIN({$column}) as first_at,
+                 MAX({$column}) as last_at"
+            )
+            ->toBase()
+            ->first();
+
+        if (! $bounds?->first_at || ! $bounds?->last_at) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $day = Carbon::parse(
+            $bounds->first_at,
+            $databaseTimezone
+        )
+            ->setTimezone($timezone)
+            ->startOfDay();
+
+        $lastDay = Carbon::parse(
+            $bounds->last_at,
+            $databaseTimezone
+        )
+            ->setTimezone($timezone)
+            ->startOfDay();
+
+        $fromTime = $this->timeFrom ?: '00:00';
+
+        $toTime = $this->timeTo ?: '23:59';
+
+        return $query->where(function (Builder $hours) use (
+            $day,
+            $lastDay,
+            $fromTime,
+            $toTime,
+            $databaseTimezone,
+            $column
+        ) {
+
+            while ($day->lte($lastDay)) {
+
+                $ranges = $fromTime <= $toTime
+                    ? [
+                        [$fromTime, $toTime],
+                    ]
+                    : [
+                        ['00:00', $toTime],
+                        [$fromTime, '23:59'],
+                    ];
+
+                foreach ($ranges as [$start, $end]) {
+
+                    $from = $day->copy()
+                        ->setTimeFromTimeString($start)
+                        ->setTimezone($databaseTimezone);
+
+                    $to = $day->copy()
+                        ->setTimeFromTimeString($end)
+                        ->addMinute()
+                        ->setTimezone($databaseTimezone);
+
+                    $hours->orWhere(function (
+                        Builder $range
+                    ) use ($from, $to, $column) {
+
+                        $range
+                            ->where(
+                                $column,
+                                '>=',
+                                $from
+                            )
+                            ->where(
+                                $column,
+                                '<',
+                                $to
+                            );
+                    });
+                }
+
+                $day->addDay();
+            }
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | Eventos filtrados
     |--------------------------------------------------------------------------
     */
@@ -392,6 +781,12 @@ class Events extends Component
     protected function filteredEvents(): Builder
     {
         $query = $this->baseEvents();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Cámara
+        |--------------------------------------------------------------------------
+        */
 
         if ($this->cameraId) {
 
@@ -401,6 +796,12 @@ class Events extends Component
             );
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Tipo de evento
+        |--------------------------------------------------------------------------
+        */
+
         if ($this->eventType !== '') {
 
             $query->where(
@@ -409,6 +810,12 @@ class Events extends Component
             );
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Severidad
+        |--------------------------------------------------------------------------
+        */
+
         if ($this->severity !== '') {
 
             $query->where(
@@ -416,6 +823,29 @@ class Events extends Component
                 $this->severity
             );
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Estado de revisión
+        |--------------------------------------------------------------------------
+        */
+
+        if ($this->acknowledgement === 'acknowledged') {
+
+            $query->whereNotNull('acknowledged_at');
+        } elseif ($this->acknowledgement === 'unacknowledged') {
+
+            $query->whereNull('acknowledged_at');
+        } elseif ($this->acknowledgement !== '') {
+
+            return $query->whereRaw('1 = 0');
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Búsqueda
+        |--------------------------------------------------------------------------
+        */
 
         if (trim($this->search) !== '') {
 
@@ -451,9 +881,29 @@ class Events extends Component
             });
         }
 
-        return $this->applyPeriod($query)
-            ->orderByDesc('started_at')
-            ->orderByDesc('id');
+        /*
+        |--------------------------------------------------------------------------
+        | Período y horario
+        |--------------------------------------------------------------------------
+        */
+
+        $query = $this->applyPeriod($query);
+
+        $query = $this->applyTimeFilter($query);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Ordenamiento
+        |--------------------------------------------------------------------------
+        */
+
+        $direction = $this->sortDirection === 'asc'
+            ? 'asc'
+            : 'desc';
+
+        return $query
+            ->orderBy('started_at', $direction)
+            ->orderBy('id', $direction);
     }
 
     /*
@@ -465,6 +915,7 @@ class Events extends Component
     protected function availableEventTypes(): array
     {
         return [
+
             DeviceEvent::TYPE_PERSON =>
             'Personas',
 
@@ -511,6 +962,8 @@ class Events extends Component
         $event = $this->baseEvents()
             ->findOrFail($eventId);
 
+        $this->clearMessages();
+
         $this->selectedEventId = $event->id;
 
         $this->showEventModal = true;
@@ -527,6 +980,14 @@ class Events extends Component
         $this->showEventModal = false;
 
         $this->selectedEventId = null;
+    }
+
+    public function updatedShowEventModal(bool $value): void
+    {
+        if (! $value) {
+
+            $this->selectedEventId = null;
+        }
     }
 
     /*
@@ -608,6 +1069,11 @@ class Events extends Component
         $this->successMessage = $updated
             ? 'Evento marcado como revisado.'
             : 'El evento ya estaba revisado.';
+
+        if ($this->acknowledgement === 'unacknowledged') {
+
+            $this->resetPage();
+        }
     }
 
     /*
@@ -656,7 +1122,8 @@ class Events extends Component
 
         return [
 
-            'today' => (clone $today)->count(),
+            'today' => (clone $today)
+                ->count(),
 
             'unacknowledged' => (clone $query)
                 ->whereNull('acknowledged_at')
@@ -686,7 +1153,8 @@ class Events extends Component
 
     public function render()
     {
-        $sites = $this->availableSites()->get();
+        $sites = $this->availableSites()
+            ->get();
 
         $currentSite = $this->currentSite();
 
@@ -694,15 +1162,15 @@ class Events extends Component
             ->get();
 
         $events = $this->filteredEvents()
-            ->paginate(15);
+            ->paginate(24);
 
         $selectedEvent = $this->selectedEvent();
 
         /*
-    |--------------------------------------------------------------------------
-    | Grabaciones disponibles del evento
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Grabaciones disponibles del evento
+        |--------------------------------------------------------------------------
+        */
 
         $relatedRecordings = $selectedEvent
             ? $selectedEvent->availableRecordings()
@@ -712,10 +1180,10 @@ class Events extends Component
             : collect();
 
         /*
-    |--------------------------------------------------------------------------
-    | Grabaciones pendientes o en procesamiento
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Grabaciones pendientes o en procesamiento
+        |--------------------------------------------------------------------------
+        */
 
         $recordingPending = $selectedEvent
             ? $selectedEvent->recordingJobs()
@@ -729,10 +1197,10 @@ class Events extends Component
             : false;
 
         /*
-    |--------------------------------------------------------------------------
-    | Grabaciones fallidas
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Grabaciones fallidas
+        |--------------------------------------------------------------------------
+        */
 
         $recordingFailed = $selectedEvent
             ? $selectedEvent->recordingJobs()
@@ -741,10 +1209,10 @@ class Events extends Component
             : false;
 
         /*
-    |--------------------------------------------------------------------------
-    | Renderizar vista
-    |--------------------------------------------------------------------------
-    */
+        |--------------------------------------------------------------------------
+        | Renderizar vista
+        |--------------------------------------------------------------------------
+        */
 
         return view('livewire.customer.events', [
 
@@ -756,19 +1224,32 @@ class Events extends Component
 
             'events' => $events,
 
-            'eventTypes' => $this->availableEventTypes(),
+            'eventTypes' =>
+            $this->availableEventTypes(),
 
-            'statistics' => $this->statistics(),
+            'statistics' =>
+            $this->statistics(),
 
-            'selectedEvent' => $selectedEvent,
+            'activeFiltersCount' =>
+            $this->activeFiltersCount(),
 
-            'relatedRecordings' => $relatedRecordings,
+            'filtersSummary' =>
+            $this->filtersSummary(),
 
-            'recordingPending' => $recordingPending,
+            'selectedEvent' =>
+            $selectedEvent,
 
-            'recordingFailed' => $recordingFailed,
+            'relatedRecordings' =>
+            $relatedRecordings,
 
-            'timezone' => $this->timezone(),
+            'recordingPending' =>
+            $recordingPending,
+
+            'recordingFailed' =>
+            $recordingFailed,
+
+            'timezone' =>
+            $this->timezone(),
 
             'canAcknowledgeEvent' => $selectedEvent
                 ? $this->canAcknowledge($selectedEvent)

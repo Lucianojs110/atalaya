@@ -31,7 +31,15 @@ class Recordings extends Component
 
     public string $dateTo = '';
 
+    public string $timeFrom = '';
+
+    public string $timeTo = '';
+
     public string $search = '';
+
+    public bool $protectedOnly = false;
+
+    public string $sortDirection = 'desc';
 
     #[Locked]
     public ?int $selectedRecordingId = null;
@@ -181,15 +189,43 @@ class Recordings extends Component
 
     public function updatedDateFrom(): void
     {
+        $this->resetValidation();
+
         $this->resetPage();
     }
 
     public function updatedDateTo(): void
     {
+        $this->resetValidation();
+
+        $this->resetPage();
+    }
+
+    public function updatedTimeFrom(): void
+    {
+        $this->resetValidation();
+
+        $this->resetPage();
+    }
+
+    public function updatedTimeTo(): void
+    {
+        $this->resetValidation();
+
         $this->resetPage();
     }
 
     public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedProtectedOnly(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedSortDirection(): void
     {
         $this->resetPage();
     }
@@ -208,13 +244,181 @@ class Recordings extends Component
 
         $this->period = 'today';
 
+        $this->timeFrom = '';
+
+        $this->timeTo = '';
+
         $this->search = '';
+
+        $this->protectedOnly = false;
+
+        $this->sortDirection = 'desc';
 
         $this->resetDates();
 
         $this->resetValidation();
 
         $this->resetPage();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Filtros rápidos desde estadísticas
+    |--------------------------------------------------------------------------
+    */
+
+    public function filterByStatistic(string $filter): void
+    {
+        if (! in_array($filter, [
+            'today',
+            'events_today',
+            'total',
+            'protected',
+        ], true)) {
+            return;
+        }
+
+        $this->clearFilters();
+
+        switch ($filter) {
+
+            case 'today':
+
+                $this->period = 'today';
+
+                break;
+
+            case 'events_today':
+
+                $this->period = 'today';
+
+                $this->recordingType = Recording::TYPE_EVENT;
+
+                break;
+
+            case 'total':
+
+                $this->period = 'all';
+
+                break;
+
+            case 'protected':
+
+                $this->period = 'all';
+
+                $this->protectedOnly = true;
+
+                break;
+        }
+
+        $this->resetPage();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cantidad de filtros activos
+    |--------------------------------------------------------------------------
+    */
+
+    protected function activeFiltersCount(): int
+    {
+        $count = 0;
+
+        if ($this->cameraId) {
+            $count++;
+        }
+
+        if ($this->recordingType !== '') {
+            $count++;
+        }
+
+        if ($this->period !== 'today') {
+            $count++;
+        }
+
+        if ($this->timeFrom !== '' || $this->timeTo !== '') {
+            $count++;
+        }
+
+        if (trim($this->search) !== '') {
+            $count++;
+        }
+
+        if ($this->protectedOnly) {
+            $count++;
+        }
+
+        if ($this->sortDirection === 'asc') {
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Resumen de filtros
+    |--------------------------------------------------------------------------
+    */
+
+    protected function filtersSummary(): string
+    {
+        $parts = [];
+
+        $parts[] = match ($this->period) {
+            'today' => 'Hoy',
+            'yesterday' => 'Ayer',
+            'week' => 'Últimos 7 días',
+            'month' => 'Últimos 30 días',
+            'custom' => 'Fechas personalizadas',
+            'all' => 'Todas las fechas',
+            default => 'Período',
+        };
+
+        if ($this->cameraId) {
+
+            $camera = $this->availableCameras()
+                ->find($this->cameraId);
+
+            if ($camera) {
+                $parts[] = $camera->name;
+            }
+        } else {
+
+            $parts[] = 'Todas las cámaras';
+        }
+
+        if ($this->recordingType !== '') {
+
+            $types = $this->availableRecordingTypes();
+
+            if (isset($types[$this->recordingType])) {
+                $parts[] = $types[$this->recordingType];
+            }
+        }
+
+        if ($this->timeFrom !== '' || $this->timeTo !== '') {
+
+            $from = $this->timeFrom ?: '00:00';
+
+            $to = $this->timeTo ?: '23:59';
+
+            $parts[] = "{$from} - {$to}";
+        }
+
+        if ($this->protectedOnly) {
+            $parts[] = 'Protegidas';
+        }
+
+        if (trim($this->search) !== '') {
+            $parts[] = 'Búsqueda activa';
+        }
+
+        if ($this->sortDirection === 'asc') {
+            $parts[] = 'Más antiguas primero';
+        }
+
+        return implode(' · ', $parts);
     }
 
     /*
@@ -373,10 +577,138 @@ class Recordings extends Component
 
         $to->setTimezone($databaseTimezone);
 
-        // Incluye grabaciones que comenzaron antes
-        // del período pero finalizaron dentro de él.
-
         return $query->between($from, $to);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Aplicar filtro horario
+    |--------------------------------------------------------------------------
+    |
+    | Filtra por la hora de inicio de la grabación.
+    | Respeta la zona horaria de la instalación.
+    | Permite rangos que atraviesan la medianoche.
+    |
+    */
+
+    protected function applyTimeFilter(
+        Builder $query
+    ): Builder {
+        if ($this->timeFrom === '' && $this->timeTo === '') {
+            return $query;
+        }
+
+        $validator = validator(
+            [
+                'timeFrom' => $this->timeFrom ?: null,
+                'timeTo' => $this->timeTo ?: null,
+            ],
+            [
+                'timeFrom' => [
+                    'nullable',
+                    'date_format:H:i',
+                ],
+
+                'timeTo' => [
+                    'nullable',
+                    'date_format:H:i',
+                ],
+            ]
+        );
+
+        if ($validator->fails()) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $timezone = $this->timezone();
+
+        $databaseTimezone = config(
+            'app.timezone',
+            'UTC'
+        );
+
+        $bounds = (clone $query)
+            ->reorder()
+            ->selectRaw(
+                'MIN(recordings.started_at) as first_at,
+                 MAX(recordings.started_at) as last_at'
+            )
+            ->toBase()
+            ->first();
+
+        if (! $bounds?->first_at || ! $bounds?->last_at) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $day = Carbon::parse(
+            $bounds->first_at,
+            $databaseTimezone
+        )
+            ->setTimezone($timezone)
+            ->startOfDay();
+
+        $lastDay = Carbon::parse(
+            $bounds->last_at,
+            $databaseTimezone
+        )
+            ->setTimezone($timezone)
+            ->startOfDay();
+
+        $fromTime = $this->timeFrom ?: '00:00';
+
+        $toTime = $this->timeTo ?: '23:59';
+
+        return $query->where(function (Builder $hours) use (
+            $day,
+            $lastDay,
+            $fromTime,
+            $toTime,
+            $databaseTimezone
+        ) {
+
+            while ($day->lte($lastDay)) {
+
+                $ranges = $fromTime <= $toTime
+                    ? [
+                        [$fromTime, $toTime],
+                    ]
+                    : [
+                        ['00:00', $toTime],
+                        [$fromTime, '23:59'],
+                    ];
+
+                foreach ($ranges as [$start, $end]) {
+
+                    $from = $day->copy()
+                        ->setTimeFromTimeString($start)
+                        ->setTimezone($databaseTimezone);
+
+                    $to = $day->copy()
+                        ->setTimeFromTimeString($end)
+                        ->addMinute()
+                        ->setTimezone($databaseTimezone);
+
+                    $hours->orWhere(function (
+                        Builder $range
+                    ) use ($from, $to) {
+
+                        $range
+                            ->where(
+                                'recordings.started_at',
+                                '>=',
+                                $from
+                            )
+                            ->where(
+                                'recordings.started_at',
+                                '<',
+                                $to
+                            );
+                    });
+                }
+
+                $day->addDay();
+            }
+        });
     }
 
     /*
@@ -413,12 +745,24 @@ class Recordings extends Component
     {
         $query = $this->baseRecordings();
 
+        /*
+        |--------------------------------------------------------------------------
+        | Cámara
+        |--------------------------------------------------------------------------
+        */
+
         if ($this->cameraId) {
 
             $query->forCamera(
                 $this->cameraId
             );
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Tipo de grabación
+        |--------------------------------------------------------------------------
+        */
 
         if ($this->recordingType !== '') {
 
@@ -435,6 +779,26 @@ class Recordings extends Component
                 $this->recordingType
             );
         }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Grabaciones protegidas
+        |--------------------------------------------------------------------------
+        */
+
+        if ($this->protectedOnly) {
+
+            $query->where(
+                'is_protected',
+                true
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Búsqueda
+        |--------------------------------------------------------------------------
+        */
 
         if (trim($this->search) !== '') {
 
@@ -465,9 +829,29 @@ class Recordings extends Component
             });
         }
 
-        return $this->applyPeriod($query)
-            ->orderByDesc('started_at')
-            ->orderByDesc('id');
+        /*
+        |--------------------------------------------------------------------------
+        | Período y horario
+        |--------------------------------------------------------------------------
+        */
+
+        $query = $this->applyPeriod($query);
+
+        $query = $this->applyTimeFilter($query);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Ordenamiento
+        |--------------------------------------------------------------------------
+        */
+
+        $direction = $this->sortDirection === 'asc'
+            ? 'asc'
+            : 'desc';
+
+        return $query
+            ->orderBy('started_at', $direction)
+            ->orderBy('id', $direction);
     }
 
     /*
@@ -712,7 +1096,7 @@ class Recordings extends Component
             ->get();
 
         $recordings = $this->filteredRecordings()
-            ->paginate(15);
+            ->paginate(24);
 
         $selectedRecording =
             $this->selectedRecording();
@@ -739,6 +1123,12 @@ class Recordings extends Component
             $this->availableRecordingTypes(),
 
             'statistics' => $this->statistics(),
+
+            'activeFiltersCount' =>
+            $this->activeFiltersCount(),
+
+            'filtersSummary' =>
+            $this->filtersSummary(),
 
             'selectedRecording' =>
             $selectedRecording,
